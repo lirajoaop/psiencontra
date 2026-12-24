@@ -82,7 +82,7 @@ func TestIssueAndParseToken_RoundTrip(t *testing.T) {
 	svc, _ := newTestService()
 	id := uuid.New()
 
-	token, err := svc.IssueToken(id)
+	token, err := svc.IssueToken(&schemas.User{ID: id, TokenVersion: 3})
 	if err != nil {
 		t.Fatalf("IssueToken: %v", err)
 	}
@@ -94,14 +94,14 @@ func TestIssueAndParseToken_RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseToken: %v", err)
 	}
-	if claims.UserID != id {
-		t.Errorf("UserID mismatch: got %s want %s", claims.UserID, id)
+	if claims.UserID != id || claims.Version != 3 {
+		t.Errorf("claims = %s v%d, want %s v3", claims.UserID, claims.Version, id)
 	}
 }
 
 func TestParseToken_WrongSecret(t *testing.T) {
 	svc, _ := newTestService()
-	token, _ := svc.IssueToken(uuid.New())
+	token, _ := svc.IssueToken(&schemas.User{ID: uuid.New()})
 
 	other := NewAuthService(newFakeUserRepo(), "different-secret")
 	if _, err := other.ParseToken(token); err == nil {
@@ -294,5 +294,107 @@ func TestUpsertGoogleUser_LinksExistingEmail(t *testing.T) {
 	stored, _ := repo.FindByEmail("link@example.com")
 	if stored.ID != user.ID {
 		t.Error("upsert created a duplicate instead of linking")
+	}
+}
+
+// Someone registers with another person's email. Once the owner signs in with
+// Google, neither the old password nor the old session works.
+func TestUpsertGoogleUser_LinkingRevokesEarlierAccess(t *testing.T) {
+	svc, _ := newTestService()
+	_, earlier, err := svc.Register("owner@example.com", "supersafe123", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Authenticate(earlier); err != nil {
+		t.Fatalf("token rejected before linking: %v", err)
+	}
+
+	user, token, err := svc.UpsertGoogleUser("sub-owner", "owner@example.com", "Owner", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user.PasswordHash != "" {
+		t.Error("password kept after linking")
+	}
+	if _, _, err := svc.Login("owner@example.com", "supersafe123"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Errorf("Login error = %v, want ErrInvalidCredentials", err)
+	}
+	if _, err := svc.Authenticate(earlier); !errors.Is(err, ErrInvalidToken) {
+		t.Errorf("earlier token error = %v, want ErrInvalidToken", err)
+	}
+	if got, err := svc.Authenticate(token); err != nil || got.ID != user.ID {
+		t.Errorf("Google token: user %v, error %v", got, err)
+	}
+}
+
+// Accounts linked before linking dropped the password still have one.
+func TestLinkedAccountWithPassword(t *testing.T) {
+	svc, repo := newTestService()
+	user, earlier, err := svc.Register("old@example.com", "supersafe123", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user.GoogleID = "sub-old"
+	if err := repo.Update(user); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := svc.Login("old@example.com", "supersafe123"); !errors.Is(err, ErrInvalidCredentials) {
+		t.Errorf("Login error = %v, want ErrInvalidCredentials", err)
+	}
+	if _, _, err := svc.UpsertGoogleUser("sub-old", "old@example.com", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Authenticate(earlier); !errors.Is(err, ErrInvalidToken) {
+		t.Errorf("earlier token error = %v, want ErrInvalidToken", err)
+	}
+
+	// Later sign-ins keep other sessions open.
+	_, first, _ := svc.UpsertGoogleUser("sub-old", "old@example.com", "", "")
+	if _, _, err := svc.UpsertGoogleUser("sub-old", "old@example.com", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Authenticate(first); err != nil {
+		t.Errorf("session closed by a later sign-in: %v", err)
+	}
+}
+
+func TestUpsertGoogleUser_EmailLinkedToAnotherGoogleAccount(t *testing.T) {
+	svc, repo := newTestService()
+	if _, _, err := svc.UpsertGoogleUser("sub-a", "shared@example.com", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.UpsertGoogleUser("sub-b", "shared@example.com", "", ""); !errors.Is(err, ErrGoogleMismatch) {
+		t.Fatalf("error = %v, want ErrGoogleMismatch", err)
+	}
+	if u, _ := repo.FindByEmail("shared@example.com"); u.GoogleID != "sub-a" {
+		t.Errorf("google id = %q, want sub-a", u.GoogleID)
+	}
+}
+
+func TestParseGoogleUserInfo(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		wantErr error
+		ok      bool
+	}{
+		{"verified", `{"sub":"1","email":"a@example.com","email_verified":true,"name":"Ana"}`, nil, true},
+		{"verified as string", `{"sub":"1","email":"a@example.com","email_verified":"true"}`, nil, true},
+		{"not verified", `{"sub":"1","email":"a@example.com","email_verified":false}`, ErrGoogleEmailNotVerified, false},
+		{"claim missing", `{"sub":"1","email":"a@example.com"}`, ErrGoogleEmailNotVerified, false},
+		{"no email", `{"sub":"1","email_verified":true}`, nil, false},
+		{"not JSON", `oops`, nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			info, err := parseGoogleUserInfo([]byte(tt.body))
+			if (err == nil) != tt.ok || (tt.wantErr != nil && !errors.Is(err, tt.wantErr)) {
+				t.Fatalf("error = %v, want ok=%v %v", err, tt.ok, tt.wantErr)
+			}
+			if tt.ok && (info.Sub != "1" || info.Email != "a@example.com") {
+				t.Errorf("info = %+v", info)
+			}
+		})
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/joaop/psiencontra/api/config"
-	"github.com/joaop/psiencontra/api/repository"
 	"github.com/joaop/psiencontra/api/service"
 )
 
@@ -100,19 +99,14 @@ func Me(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"data": nil})
 		return
 	}
-	claims, err := AuthSvc.ParseToken(token)
-	if err != nil {
+	user, err := AuthSvc.Authenticate(token)
+	if errors.Is(err, service.ErrInvalidToken) {
 		clearAuthCookie(c)
 		c.JSON(http.StatusOK, gin.H{"data": nil})
 		return
 	}
-	user, err := AuthSvc.GetUser(claims.UserID)
 	if err != nil {
-		if repository.IsNotFound(err) {
-			clearAuthCookie(c)
-			c.JSON(http.StatusOK, gin.H{"data": nil})
-			return
-		}
+		config.Log.Error.Printf("me failed: %v", err)
 		sendError(c, http.StatusInternalServerError, "failed to fetch user")
 		return
 	}
@@ -172,13 +166,23 @@ func GoogleCallback(c *gin.Context) {
 	}
 
 	info, err := GoogleOAuthSvc.Exchange(c.Request.Context(), code)
+	if errors.Is(err, service.ErrGoogleEmailNotVerified) {
+		redirectWithError(c, frontendURL, "email_not_verified")
+		return
+	}
 	if err != nil {
+		config.Log.Error.Printf("google exchange failed: %v", err)
 		redirectWithError(c, frontendURL, "exchange_failed")
 		return
 	}
 
 	_, token, err := AuthSvc.UpsertGoogleUser(info.Sub, info.Email, info.Name, info.Picture)
+	if errors.Is(err, service.ErrGoogleMismatch) {
+		redirectWithError(c, frontendURL, "google_mismatch")
+		return
+	}
 	if err != nil {
+		config.Log.Error.Printf("google sign-in failed: %v", err)
 		redirectWithError(c, frontendURL, "user_upsert_failed")
 		return
 	}

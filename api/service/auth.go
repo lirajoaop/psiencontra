@@ -24,6 +24,8 @@ var (
 	ErrPasswordRequired   = errors.New("password required")
 	ErrPasswordTooShort   = errors.New("password must be at least 8 characters")
 	ErrEmailRequired      = errors.New("email required")
+	ErrInvalidToken       = errors.New("invalid token")
+	ErrGoogleMismatch     = errors.New("email linked to another google account")
 )
 
 // UserRepository is the subset of repository.UserRepo that AuthService needs.
@@ -50,7 +52,8 @@ func NewAuthService(userRepo UserRepository, jwtSecret string) *AuthService {
 }
 
 type Claims struct {
-	UserID uuid.UUID `json:"uid"`
+	UserID  uuid.UUID `json:"uid"`
+	Version int       `json:"ver"`
 	jwt.RegisteredClaims
 }
 
@@ -84,14 +87,15 @@ func (s *AuthService) Register(email, password, name string) (*schemas.User, str
 		return nil, "", err
 	}
 
-	token, err := s.IssueToken(user.ID)
+	token, err := s.IssueToken(user)
 	if err != nil {
 		return nil, "", err
 	}
 	return user, token, nil
 }
 
-// Login validates email/password and returns a JWT.
+// Login validates email/password and returns a JWT. Accounts linked to Google
+// sign in through Google only.
 func (s *AuthService) Login(email, password string) (*schemas.User, string, error) {
 	email = normalizeEmail(email)
 	user, err := s.userRepo.FindByEmail(email)
@@ -101,14 +105,13 @@ func (s *AuthService) Login(email, password string) (*schemas.User, string, erro
 		}
 		return nil, "", err
 	}
-	if user.PasswordHash == "" {
-		// User registered via Google — no password set.
+	if user.PasswordHash == "" || user.GoogleID != "" {
 		return nil, "", ErrInvalidCredentials
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
 		return nil, "", ErrInvalidCredentials
 	}
-	token, err := s.IssueToken(user.ID)
+	token, err := s.IssueToken(user)
 	if err != nil {
 		return nil, "", err
 	}
@@ -116,19 +119,32 @@ func (s *AuthService) Login(email, password string) (*schemas.User, string, erro
 }
 
 // UpsertGoogleUser links a Google profile to an existing user (by email or
-// google_id) or creates a new one.
+// google_id) or creates a new one. The email must already be verified by Google.
+//
+// Registration does not confirm email ownership, so linking drops the password
+// and signs out every earlier session of the account.
 func (s *AuthService) UpsertGoogleUser(googleID, email, name, avatarURL string) (*schemas.User, string, error) {
 	email = normalizeEmail(email)
 
 	if existing, err := s.userRepo.FindByGoogleID(googleID); err == nil && existing != nil {
-		token, err := s.IssueToken(existing.ID)
+		if existing.PasswordHash != "" {
+			dropPassword(existing)
+			if err := s.userRepo.Update(existing); err != nil {
+				return nil, "", err
+			}
+		}
+		token, err := s.IssueToken(existing)
 		return existing, token, err
 	} else if err != nil && !repository.IsNotFound(err) {
 		return nil, "", err
 	}
 
 	if existing, err := s.userRepo.FindByEmail(email); err == nil && existing != nil {
+		if existing.GoogleID != "" {
+			return nil, "", ErrGoogleMismatch
+		}
 		existing.GoogleID = googleID
+		dropPassword(existing)
 		if existing.Name == "" {
 			existing.Name = name
 		}
@@ -138,7 +154,7 @@ func (s *AuthService) UpsertGoogleUser(googleID, email, name, avatarURL string) 
 		if err := s.userRepo.Update(existing); err != nil {
 			return nil, "", err
 		}
-		token, err := s.IssueToken(existing.ID)
+		token, err := s.IssueToken(existing)
 		return existing, token, err
 	} else if err != nil && !repository.IsNotFound(err) {
 		return nil, "", err
@@ -153,18 +169,25 @@ func (s *AuthService) UpsertGoogleUser(googleID, email, name, avatarURL string) 
 	if err := s.userRepo.Create(user); err != nil {
 		return nil, "", err
 	}
-	token, err := s.IssueToken(user.ID)
+	token, err := s.IssueToken(user)
 	return user, token, err
 }
 
-func (s *AuthService) IssueToken(userID uuid.UUID) (string, error) {
+// dropPassword removes the password and invalidates the tokens already issued.
+func dropPassword(u *schemas.User) {
+	u.PasswordHash = ""
+	u.TokenVersion++
+}
+
+func (s *AuthService) IssueToken(user *schemas.User) (string, error) {
 	claims := Claims{
-		UserID: userID,
+		UserID:  user.ID,
+		Version: user.TokenVersion,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(tokenLifetime)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 			Issuer:    "psiencontra",
-			Subject:   userID.String(),
+			Subject:   user.ID.String(),
 		},
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -180,13 +203,29 @@ func (s *AuthService) ParseToken(tokenString string) (*Claims, error) {
 		return s.jwtSecret, nil
 	})
 	if err != nil || !token.Valid {
-		return nil, errors.New("invalid token")
+		return nil, ErrInvalidToken
 	}
 	return claims, nil
 }
 
-func (s *AuthService) GetUser(id uuid.UUID) (*schemas.User, error) {
-	return s.userRepo.FindByID(id)
+// Authenticate returns the user a token belongs to. It answers ErrInvalidToken
+// when the token is malformed, expired or revoked, or the user no longer exists.
+func (s *AuthService) Authenticate(tokenString string) (*schemas.User, error) {
+	claims, err := s.ParseToken(tokenString)
+	if err != nil {
+		return nil, err
+	}
+	user, err := s.userRepo.FindByID(claims.UserID)
+	if repository.IsNotFound(err) {
+		return nil, ErrInvalidToken
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch user: %w", err)
+	}
+	if user.TokenVersion != claims.Version {
+		return nil, ErrInvalidToken
+	}
+	return user, nil
 }
 
 func (s *AuthService) TokenLifetime() time.Duration {

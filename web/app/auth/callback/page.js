@@ -11,6 +11,8 @@ const ERROR_MESSAGES = {
   invalid_state: "Sessão de login expirada ou inválida. Tente novamente.",
   exchange_failed: "Não foi possível concluir o login com o Google.",
   user_upsert_failed: "Erro ao criar sua conta. Tente novamente.",
+  email_not_verified: "O Google ainda não confirmou o seu e-mail. Confirme-o na sua conta Google e tente novamente.",
+  google_mismatch: "Este e-mail já está vinculado a outra conta Google.",
   google_disabled: "Login com Google não está configurado.",
   missing_code: "Resposta do Google incompleta.",
   state_generation_failed: "Não foi possível iniciar o login. Tente novamente.",

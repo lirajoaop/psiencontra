@@ -17,6 +17,9 @@ type User struct {
 	PasswordHash string         `gorm:"type:text" json:"-"`
 	GoogleID     string         `gorm:"index" json:"-"`
 	AvatarURL    string         `json:"avatar_url,omitempty"`
+	// TokenVersion must match the version in a JWT. Incrementing it signs the
+	// user out everywhere.
+	TokenVersion int `gorm:"not null;default:0" json:"-"`
 }
 
 func (u *User) BeforeCreate(tx *gorm.DB) error {

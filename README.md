@@ -343,6 +343,8 @@ They cover the ipsative scoring engine, the Gemini → Groq fallback, the per-IP
 
 The API issues JWTs both as an `HttpOnly` cookie (`psiencontra_auth`) and in the JSON response body. Browsers that allow cross-site cookies use the cookie path; Safari and incognito modes fall back to `Authorization: Bearer` from `localStorage`. The OAuth callback returns the token via the URL fragment (`#token=...`) so the JWT never appears in any access log along the redirect chain.
 
+Linking an existing account to Google removes its password and signs out its earlier sessions, because registration does not confirm who owns the e-mail. Each JWT carries the user's `token_version`, checked on every authenticated request.
+
 ## Lessons Learned
 
 - **Generative AIs**: crafting prompts for structured JSON, dealing with token limits, and falling back across providers
