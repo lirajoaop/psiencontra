@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import Link from "next/link";
@@ -10,7 +10,7 @@ import QuestionCard from "@/components/QuestionCard";
 import LoadingSpinner from "@/components/LoadingSpinner";
 import Button from "@/components/Button";
 import ThemeToggle from "@/components/ThemeToggle";
-import { getQuestions, createSession, submitResponses } from "@/lib/api";
+import { getQuestions, createSession, submitResponses, getResult } from "@/lib/api";
 
 const BLOCK_LABELS = {
   approaches: "Abordagens",
@@ -20,6 +20,7 @@ const BLOCK_LABELS = {
 };
 
 const SUBMIT_ERRORS = {
+  409: "Suas respostas já foram enviadas e a análise ainda está em andamento. Aguarde um instante e tente novamente.",
   429: "Muitos envios em sequência. Aguarde um minuto e tente novamente. Suas respostas foram mantidas nesta página.",
   502: "A análise por IA está indisponível no momento. Suas respostas foram mantidas nesta página. Tente novamente em instantes.",
 };
@@ -41,6 +42,8 @@ export default function Questionario() {
   }
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
+  // Session created by the first attempt, reused by the following ones.
+  const sessionIdRef = useRef(null);
 
   useEffect(() => {
     if (!questionnaireType) return;
@@ -120,19 +123,40 @@ export default function Questionario() {
     setError(null);
 
     try {
-      const session = await createSession(questionnaireType);
-      const sessionId = session.id;
+      if (!sessionIdRef.current) {
+        const session = await createSession(questionnaireType);
+        sessionIdRef.current = session.id;
+      }
 
       const responsePayload = questions.map((q) => ({
         question_id: q.id,
         answer_value: answers[q.id] || "",
       }));
 
-      await submitResponses(sessionId, responsePayload);
-      router.push(`/resultado/${sessionId}`);
+      await submitResponses(sessionIdRef.current, responsePayload);
+      router.push(`/resultado/${sessionIdRef.current}`);
     } catch (err) {
-      setError(SUBMIT_ERRORS[err.status] || SUBMIT_ERROR_DEFAULT);
+      const status = err.status === 409 ? await resolveConflict() : err.status;
+      if (status === 200) {
+        router.push(`/resultado/${sessionIdRef.current}`);
+        return;
+      }
+      // The stored session no longer exists: the next attempt creates another.
+      if (status === 404) sessionIdRef.current = null;
+      setError(SUBMIT_ERRORS[status] || SUBMIT_ERROR_DEFAULT);
       setSubmitting(false);
+    }
+  }
+
+  // The API answers 409 both when the session already has a result and when a
+  // submission is still running. Returns 200 for the first case, 409 for the
+  // second, or the status of the failed lookup.
+  async function resolveConflict() {
+    try {
+      await getResult(sessionIdRef.current);
+      return 200;
+    } catch (err) {
+      return err.status === 404 ? 409 : err.status;
     }
   }
 
