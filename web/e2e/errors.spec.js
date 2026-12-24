@@ -78,6 +78,7 @@ test("result: network failure", async ({ page }) => {
   await expectError(page, NETWORK);
 });
 
+const HISTORY_URL = "**/api/v1/user/sessions";
 for (const [failure, text] of [
   [401, /Seu acesso expirou/],
   [429, RATE_LIMIT],
@@ -86,10 +87,21 @@ for (const [failure, text] of [
 ]) {
   test(`history: failure ${failure}`, async ({ page }) => {
     await page.goto("/entrar?redirect=/historico");
-    await failWith(page, "**/api/v1/user/sessions", failure);
+    await failWith(page, HISTORY_URL, failure);
     await login(page);
     await expect(page).toHaveURL("/historico");
     await expectError(page, text);
+
+    // An expired access leads to the login; the other failures can be retried.
+    await page.unroute(HISTORY_URL);
+    if (failure === 401) {
+      await page.getByRole("button", { name: "Entrar", exact: true }).click();
+      await expect(page).toHaveURL("/entrar?redirect=/historico");
+      await login(page);
+    } else {
+      await page.getByRole("button", { name: "Tentar novamente" }).click();
+    }
+    await expect(page.getByText(/Humanis/).first()).toBeVisible();
   });
 }
 
