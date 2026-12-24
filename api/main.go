@@ -2,6 +2,8 @@ package main
 
 import (
 	"log"
+	"net/http"
+	"time"
 
 	"github.com/joaop/psiencontra/api/config"
 	"github.com/joaop/psiencontra/api/handler"
@@ -15,12 +17,19 @@ func main() {
 
 	handler.Init()
 
-	r := router.New()
-
 	port := config.GetEnv("PORT", "8080")
-	config.Log.Info.Printf("Server starting on port %s", port)
+	server := &http.Server{
+		Addr:              ":" + port,
+		Handler:           router.New(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		// Submitting answers can wait 60s for each of the two AI providers.
+		WriteTimeout: 150 * time.Second,
+		IdleTimeout:  2 * time.Minute,
+	}
 
-	if err := r.Run(":" + port); err != nil {
+	config.Log.Info.Printf("Server starting on port %s", port)
+	if err := server.ListenAndServe(); err != nil {
 		log.Fatalf("Failed to start server: %v", err)
 	}
 }

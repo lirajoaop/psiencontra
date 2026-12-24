@@ -8,6 +8,7 @@ import (
 
 func New() *gin.Engine {
 	r := gin.Default()
+	r.Use(SecurityHeaders())
 
 	r.Use(cors.New(cors.Config{
 		AllowOrigins:     []string{config.GetEnv("FRONTEND_URL", "http://localhost:3000")},
