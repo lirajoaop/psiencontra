@@ -2,10 +2,21 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/joaop/psiencontra/api/repository"
 	"github.com/joaop/psiencontra/api/schemas"
+)
+
+// Sentinel errors let handlers pick a status and a public message without
+// exposing the wrapped cause.
+var (
+	ErrSessionNotFound     = errors.New("session not found")
+	ErrSessionNotClaimable = errors.New("session not found or already claimed")
+	ErrInvalidResponses    = errors.New("invalid responses")
+	ErrAIAnalysisFailed    = errors.New("AI analysis failed")
 )
 
 // SessionRepository is the subset of repository.SessionRepo that
@@ -79,8 +90,11 @@ type SubmitResponseInput struct {
 
 func (s *SessionService) SubmitResponses(sessionID uuid.UUID, inputs []SubmitResponseInput) (*schemas.Result, error) {
 	session, err := s.sessionRepo.FindByID(sessionID)
+	if repository.IsNotFound(err) {
+		return nil, ErrSessionNotFound
+	}
 	if err != nil {
-		return nil, fmt.Errorf("session not found: %w", err)
+		return nil, fmt.Errorf("failed to fetch session: %w", err)
 	}
 
 	questions := s.questionSvc.GetByType(session.QuestionnaireType)
@@ -93,7 +107,7 @@ func (s *SessionService) SubmitResponses(sessionID uuid.UUID, inputs []SubmitRes
 	for _, input := range inputs {
 		q, ok := questionMap[input.QuestionID]
 		if !ok {
-			return nil, fmt.Errorf("invalid question_id: %d", input.QuestionID)
+			return nil, fmt.Errorf("%w: unknown question_id %d", ErrInvalidResponses, input.QuestionID)
 		}
 
 		responses = append(responses, schemas.Response{
@@ -132,7 +146,7 @@ func (s *SessionService) SubmitResponses(sessionID uuid.UUID, inputs []SubmitRes
 	}
 	aiResult, provider, err := s.aiSvc.Analyze(prompt)
 	if err != nil {
-		return nil, fmt.Errorf("AI analysis failed: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrAIAnalysisFailed, err)
 	}
 
 	approachScoresJSON := aiResult.ApproachScores
@@ -181,14 +195,15 @@ func (s *SessionService) GetSession(sessionID uuid.UUID) (*schemas.Session, erro
 }
 
 // ClaimSession associates an anonymous session with the given user.
-// Returns an error when the session does not exist or already has an owner.
+// Returns ErrSessionNotClaimable when the session does not exist or already
+// has an owner.
 func (s *SessionService) ClaimSession(sessionID, userID uuid.UUID) error {
 	n, err := s.sessionRepo.ClaimAnonymous(sessionID, userID)
 	if err != nil {
 		return fmt.Errorf("failed to claim session: %w", err)
 	}
 	if n == 0 {
-		return fmt.Errorf("session not found or already claimed")
+		return ErrSessionNotClaimable
 	}
 	return nil
 }

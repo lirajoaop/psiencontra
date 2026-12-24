@@ -178,11 +178,21 @@ func TestSubmitResponses_Errors(t *testing.T) {
 		setup   func(*SessionService, *memrepo.Store, *stubAnalyzer) uuid.UUID
 		inputs  []SubmitResponseInput
 		wantErr string
+		wantIs  error // nil = none of the sentinels
 	}{
 		{
 			name:    "unknown session",
 			setup:   func(*SessionService, *memrepo.Store, *stubAnalyzer) uuid.UUID { return uuid.New() },
 			wantErr: "session not found",
+			wantIs:  ErrSessionNotFound,
+		},
+		{
+			name: "session lookup fails",
+			setup: func(_ *SessionService, store *memrepo.Store, _ *stubAnalyzer) uuid.UUID {
+				store.FindSessionErr = errors.New("db down")
+				return uuid.New()
+			},
+			wantErr: "failed to fetch session: db down",
 		},
 		{
 			name: "question from another questionnaire",
@@ -191,7 +201,8 @@ func TestSubmitResponses_Errors(t *testing.T) {
 				return s.ID
 			},
 			inputs:  []SubmitResponseInput{{QuestionID: detailedQuestions[0].ID, AnswerValue: "5"}},
-			wantErr: "invalid question_id",
+			wantErr: "unknown question_id",
+			wantIs:  ErrInvalidResponses,
 		},
 		{
 			name: "AI failure",
@@ -202,6 +213,7 @@ func TestSubmitResponses_Errors(t *testing.T) {
 			},
 			inputs:  []SubmitResponseInput{{QuestionID: detailedQuestions[0].ID, AnswerValue: "5"}},
 			wantErr: "AI analysis failed",
+			wantIs:  ErrAIAnalysisFailed,
 		},
 		{
 			name: "result cannot be saved",
@@ -224,12 +236,17 @@ func TestSubmitResponses_Errors(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("err = %v, want containing %q", err, tt.wantErr)
 			}
+			for _, sentinel := range []error{ErrSessionNotFound, ErrInvalidResponses, ErrAIAnalysisFailed} {
+				if got, want := errors.Is(err, sentinel), sentinel == tt.wantIs; got != want {
+					t.Errorf("errors.Is(%v, %q) = %v, want %v", err, sentinel, got, want)
+				}
+			}
 		})
 	}
 }
 
 func TestClaimSession(t *testing.T) {
-	svc, _ := newSessionService(&stubAnalyzer{})
+	svc, store := newSessionService(&stubAnalyzer{})
 	alice, bob := uuid.New(), uuid.New()
 
 	anon, _ := svc.CreateSession(nil, "simple")
@@ -249,10 +266,15 @@ func TestClaimSession(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := svc.ClaimSession(tt.session, tt.user)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			if errors.Is(err, ErrSessionNotClaimable) != tt.wantErr || (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, want ErrSessionNotClaimable: %v", err, tt.wantErr)
 			}
 		})
+	}
+
+	store.ClaimErr = errors.New("db down")
+	if err := svc.ClaimSession(anon.ID, alice); err == nil || errors.Is(err, ErrSessionNotClaimable) {
+		t.Errorf("repository failure: err = %v, want an error other than ErrSessionNotClaimable", err)
 	}
 
 	got, _ := svc.GetSession(anon.ID)

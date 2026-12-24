@@ -1,13 +1,17 @@
 package service
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/joaop/psiencontra/api/config"
 )
 
 // fakeProvider is an LLMProvider that returns a canned result or error and
@@ -175,9 +179,10 @@ func TestGeminiProvider_Generate(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var gotKey, gotPrompt string
+			var gotKey, gotURL, gotPrompt string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				gotKey = r.URL.Query().Get("key")
+				gotKey = r.Header.Get("x-goog-api-key")
+				gotURL = r.URL.String()
 				var req struct {
 					Contents []struct {
 						Parts []struct{ Text string } `json:"parts"`
@@ -196,7 +201,10 @@ func TestGeminiProvider_Generate(t *testing.T) {
 			got, err := p.Generate("hello")
 
 			if gotKey != "test-key" {
-				t.Errorf("api key sent = %q, want test-key", gotKey)
+				t.Errorf("x-goog-api-key = %q, want test-key", gotKey)
+			}
+			if strings.Contains(gotURL, "test-key") {
+				t.Errorf("request URL %q carries the api key", gotURL)
 			}
 			if gotPrompt != "hello" {
 				t.Errorf("prompt sent = %q, want hello", gotPrompt)
@@ -227,7 +235,7 @@ func TestGroqProvider_Generate(t *testing.T) {
 		{name: "success", status: http.StatusOK, body: groqBody(t, validAIJSON)},
 		{name: "http error", status: http.StatusTooManyRequests, body: "slow down", wantErr: "groq API error 429"},
 		{name: "no choices", status: http.StatusOK, body: `{"choices":[]}`, wantErr: "empty groq response"},
-		{name: "undecodable body", status: http.StatusOK, body: `<html>`, wantErr: "invalid character"},
+		{name: "undecodable body", status: http.StatusOK, body: `<html>`, wantErr: "failed to decode groq response: syntax error at byte 1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -265,6 +273,166 @@ func TestGroqProvider_Generate(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Whatever goes wrong with a provider, neither the returned error nor the
+// fallback log may carry the API key, the prompt or generated text.
+func TestProviders_ErrorsCarryNoSensitiveData(t *testing.T) {
+	const (
+		key       = "secret-api-key"
+		prompt    = "secret-answer"
+		generated = "secret-generated-text"
+	)
+	errorBody := `{"error":{"code":"json_validate_failed","type":"invalid_request_error",` +
+		`"message":"bad key ` + key + ` for ` + prompt + `","failed_generation":"` + generated + `"}}`
+
+	providers := []struct {
+		name  string
+		build func(url string, client *http.Client) LLMProvider
+		wrap  func(t *testing.T, text string) string
+	}{
+		{
+			name: "gemini",
+			build: func(url string, client *http.Client) LLMProvider {
+				return &geminiProvider{apiKey: key, baseURL: url, httpClient: client}
+			},
+			wrap: geminiBody,
+		},
+		{
+			name: "groq",
+			build: func(url string, client *http.Client) LLMProvider {
+				return &groqProvider{apiKey: key, url: url, httpClient: client}
+			},
+			wrap: groqBody,
+		},
+	}
+
+	for _, p := range providers {
+		tests := []struct {
+			name    string
+			down    bool
+			status  int
+			body    string
+			wantErr string
+		}{
+			{name: "network failure", down: true, wantErr: p.name + " request failed"},
+			{name: "error status", status: http.StatusBadRequest, body: errorBody, wantErr: p.name + " API error 400 (invalid_request_error, json_validate_failed)"},
+			{name: "plain text error", status: http.StatusBadGateway, body: key + prompt + generated, wantErr: p.name + " API error 502"},
+			{name: "undecodable response", status: http.StatusOK, body: generated, wantErr: "failed to decode " + p.name + " response"},
+			{name: "generated text is not JSON", status: http.StatusOK, body: p.wrap(t, generated), wantErr: "failed to parse AI JSON"},
+			{name: "generated JSON has the wrong type", status: http.StatusOK, body: p.wrap(t, `{"summary":["`+generated+`"]}`), wantErr: "failed to parse AI JSON"},
+		}
+		for _, tt := range tests {
+			t.Run(p.name+"/"+tt.name, func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(tt.status)
+					_, _ = io.WriteString(w, tt.body)
+				}))
+				defer srv.Close()
+				if tt.down {
+					srv.Close()
+				}
+				logged := captureErrorLog(t)
+
+				svc := NewAIServiceWithProviders(
+					p.build(srv.URL, srv.Client()),
+					&fakeProvider{name: "fallback", err: errors.New("fallback down")},
+				)
+				_, err := p.build(srv.URL, srv.Client()).Generate(prompt)
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v, want containing %q", err, tt.wantErr)
+				}
+				_, _, _ = svc.Analyze(prompt)
+				if !strings.Contains(logged.String(), tt.wantErr) {
+					t.Errorf("fallback log = %q, want containing %q", logged, tt.wantErr)
+				}
+
+				for _, secret := range []string{key, prompt, generated} {
+					if strings.Contains(err.Error(), secret) {
+						t.Errorf("error leaks %q: %v", secret, err)
+					}
+					if strings.Contains(logged.String(), secret) {
+						t.Errorf("log leaks %q: %s", secret, logged)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestProviderErrorCodes(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"gemini", `{"error":{"code":400,"message":"API key not valid","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"},{"@type":"x"}]}}`, " (INVALID_ARGUMENT, API_KEY_INVALID)"},
+		{"groq", `{"error":{"message":"slow down","type":"tokens","code":"rate_limit_exceeded"}}`, " (tokens, rate_limit_exceeded)"},
+		{"free text in a code field", `{"error":{"code":"sou muito tímida","status":"NOT_FOUND"}}`, " (NOT_FOUND)"},
+		{"no error object", `{}`, ""},
+		{"not JSON", "<html>", ""},
+		{"empty", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := providerErrorCodes([]byte(tt.body)); got != tt.want {
+				t.Errorf("providerErrorCodes() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// endlessBody is a response body that never ends and counts what is read.
+type endlessBody struct{ read int }
+
+func (b *endlessBody) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 'x'
+	}
+	b.read += len(p)
+	return len(p), nil
+}
+
+func (b *endlessBody) Close() error { return nil }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestPostJSON_LimitsResponseSize(t *testing.T) {
+	tests := []struct {
+		name   string
+		status int
+		limit  int
+	}{
+		{"error body", http.StatusInternalServerError, maxErrorBodyBytes},
+		{"success body", http.StatusOK, maxResponseBodyBytes},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := &endlessBody{}
+			client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: tt.status, Body: body, Header: http.Header{}}, nil
+			})}
+
+			if err := postJSON(client, "gemini", "http://provider.test", nil, nil, new(any)); err == nil {
+				t.Fatal("expected error")
+			}
+			if body.read > tt.limit {
+				t.Errorf("read %d bytes, limit is %d", body.read, tt.limit)
+			}
+		})
+	}
+}
+
+// captureErrorLog redirects the error log to a buffer for the current test.
+func captureErrorLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	previous := config.Log
+	config.Log = &config.Logger{Info: log.New(io.Discard, "", 0), Error: log.New(&buf, "", 0)}
+	t.Cleanup(func() { config.Log = previous })
+	return &buf
 }
 
 func TestNewAIService_ProvidersFromEnv(t *testing.T) {

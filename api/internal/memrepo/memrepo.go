@@ -28,6 +28,8 @@ type Store struct {
 
 	// Error injection: when non-nil, the matching operation fails with it.
 	CreateSessionErr error
+	FindSessionErr   error
+	ClaimErr         error
 	CreateResultErr  error
 	HistoryErr       error
 }
@@ -73,6 +75,9 @@ func (r *Sessions) Create(sess *schemas.Session) error {
 func (r *Sessions) FindByID(id uuid.UUID) (*schemas.Session, error) {
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
+	if r.s.FindSessionErr != nil {
+		return &schemas.Session{}, r.s.FindSessionErr
+	}
 	sess, ok := r.s.sessions[id]
 	if !ok {
 		return &schemas.Session{}, gorm.ErrRecordNotFound
@@ -84,6 +89,9 @@ func (r *Sessions) FindByID(id uuid.UUID) (*schemas.Session, error) {
 func (r *Sessions) ClaimAnonymous(sessionID, userID uuid.UUID) (int64, error) {
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
+	if r.s.ClaimErr != nil {
+		return 0, r.s.ClaimErr
+	}
 	sess, ok := r.s.sessions[sessionID]
 	if !ok || sess.UserID != nil {
 		return 0, nil
