@@ -111,7 +111,11 @@ http
     }
     if (session?.[2] === "result") {
       const stored = sessions.get(session[1]);
-      if (stored && stored.state !== "done") return send(404, { error: "result not found" });
+      if (stored && stored.state !== "done") {
+        // A running analysis finishes after the first lookup.
+        if (stored.state === "running") stored.state = "done";
+        return send(404, { error: "result not found" });
+      }
       return send(200, { data: result(session[1]) });
     }
     if (session?.[2] === "claim") return authed ? send(200, { data: { claimed: true } }) : send(401, { error: "unauthorized" });

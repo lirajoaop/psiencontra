@@ -87,8 +87,13 @@ test("a new attempt during the analysis says it is still running", async ({ page
   await submit(page).click();
   await expect(page.getByText(/a análise ainda está em andamento/)).toBeVisible();
   await expect(page).toHaveURL("/questionario");
+
+  // Once the analysis ends, the next attempt opens the result.
+  await retry(page).click();
+  await submit(page).click();
+  await expect(page.getByText("Resumo de teste.")).toBeVisible();
   expect(seen.created).toBe(1);
-  expect(seen.submitted).toHaveLength(2);
+  expect(new Set(seen.submitted).size).toBe(1);
 });
 
 test("a new attempt creates another session when the first one is gone", async ({ page }) => {
