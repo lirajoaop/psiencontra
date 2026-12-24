@@ -25,9 +25,10 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// noopAnalyzer answers without scores and skips their validation.
 type noopAnalyzer struct{}
 
-func (noopAnalyzer) Analyze(string) (*service.AIResult, string, error) {
+func (noopAnalyzer) Analyze(string, service.ResultCheck) (*service.AIResult, string, error) {
 	return &service.AIResult{}, "gemini", nil
 }
 

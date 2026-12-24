@@ -23,7 +23,12 @@ func CreateSession(c *gin.Context) {
 	_ = c.ShouldBindJSON(&req)
 
 	session, err := SessionSvc.CreateSession(userID, req.QuestionnaireType)
+	if errors.Is(err, service.ErrUnknownQuestionnaire) {
+		sendError(c, http.StatusBadRequest, "unknown questionnaire type")
+		return
+	}
 	if err != nil {
+		config.Log.Error.Printf("create session failed: %v", err)
 		sendError(c, http.StatusInternalServerError, "failed to create session")
 		return
 	}
@@ -73,6 +78,10 @@ func sendSubmitError(c *gin.Context, err error) {
 		sendError(c, http.StatusNotFound, "session not found")
 	case errors.Is(err, service.ErrInvalidResponses):
 		sendError(c, http.StatusBadRequest, "invalid responses")
+	case errors.Is(err, service.ErrResultExists):
+		sendError(c, http.StatusConflict, "session already has a result")
+	case errors.Is(err, service.ErrSubmissionInProgress):
+		sendError(c, http.StatusConflict, "submission already in progress")
 	case errors.Is(err, service.ErrAIAnalysisFailed):
 		config.Log.Error.Printf("submit responses failed: %v", err)
 		sendError(c, http.StatusBadGateway, "AI analysis failed")

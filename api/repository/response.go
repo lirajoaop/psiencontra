@@ -14,8 +14,15 @@ func NewResponseRepo(db *gorm.DB) *ResponseRepo {
 	return &ResponseRepo{DB: db}
 }
 
-func (r *ResponseRepo) CreateBatch(responses []schemas.Response) error {
-	return r.DB.Create(&responses).Error
+// ReplaceForSession swaps every stored answer of a session for the given ones
+// in a single transaction. The previous answers are deleted for good.
+func (r *ResponseRepo) ReplaceForSession(sessionID uuid.UUID, responses []schemas.Response) error {
+	return r.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Unscoped().Where("session_id = ?", sessionID).Delete(&schemas.Response{}).Error; err != nil {
+			return err
+		}
+		return tx.Create(&responses).Error
+	})
 }
 
 func (r *ResponseRepo) FindBySessionID(sessionID uuid.UUID) ([]schemas.Response, error) {

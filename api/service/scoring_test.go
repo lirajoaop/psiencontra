@@ -266,6 +266,24 @@ func TestOverrideDetailScores(t *testing.T) {
 			want:      map[string]detail{"psicanalise": {95, ""}, "tcc": {5, ""}},
 		},
 		{
+			name:      "malformed entry only loses its own description",
+			details:   `{"psicanalise":"oops","tcc":{"score":"80","description":"fraca"}}`,
+			canonical: canonical,
+			want:      map[string]detail{"psicanalise": {95, ""}, "tcc": {5, "fraca"}},
+		},
+		{
+			name:      "NUL characters are removed from descriptions",
+			details:   `{"psicanalise":{"description":"for\u0000te"},"tcc":{"description":"fraca"}}`,
+			canonical: canonical,
+			want:      map[string]detail{"psicanalise": {95, "forte"}, "tcc": {5, "fraca"}},
+		},
+		{
+			name:      "null details get empty descriptions",
+			details:   `null`,
+			canonical: canonical,
+			want:      map[string]detail{"psicanalise": {95, ""}, "tcc": {5, ""}},
+		},
+		{
 			name:      "empty details are returned untouched",
 			details:   ``,
 			canonical: canonical,
