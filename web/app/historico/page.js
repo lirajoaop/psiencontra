@@ -10,12 +10,18 @@ import Button from "@/components/Button";
 import ThemeToggle from "@/components/ThemeToggle";
 import { useAuth } from "@/components/AuthProvider";
 import { getUserHistory } from "@/lib/api";
+import { errorMessage } from "@/lib/error-message";
 import {
   APPROACH_LABELS,
   APPROACH_COLORS,
   FIELD_LABELS,
   FIELD_COLORS,
 } from "@/lib/constants";
+
+const HISTORY_ERRORS = {
+  401: "Seu acesso expirou. Entre novamente para ver seu histórico.",
+  other: "Não foi possível carregar seu histórico. Atualize a página em instantes.",
+};
 
 const DATE_FORMATTER = new Intl.DateTimeFormat("pt-BR", {
   day: "2-digit",
@@ -49,7 +55,7 @@ export default function HistoricoPage() {
     }
     getUserHistory()
       .then((data) => setSessions(data ?? []))
-      .catch((err) => setError(err.message));
+      .catch((err) => setError(errorMessage(err.status, HISTORY_ERRORS)));
   }, [authLoading, user, router]);
 
   if (authLoading || (user && sessions === null && !error)) {
@@ -93,7 +99,7 @@ export default function HistoricoPage() {
       <div className="max-w-3xl mx-auto px-6 mt-8">
         {error && (
           <div className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 p-4 mb-6 text-sm">
-            Não foi possível carregar seu histórico: {error}
+            {error}
           </div>
         )}
 

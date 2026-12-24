@@ -11,6 +11,7 @@ import ThemeToggle from "@/components/ThemeToggle";
 import ShareButtons from "@/components/ShareButtons";
 import Link from "next/link";
 import { getResult, getPDFUrl } from "@/lib/api";
+import { errorMessage } from "@/lib/error-message";
 import { useAuth, setPendingClaim } from "@/components/AuthProvider";
 import {
   APPROACH_LABELS,
@@ -21,6 +22,13 @@ import {
   FIELD_LABELS_SHORT,
   FIELD_COLORS,
 } from "@/lib/constants";
+
+const NOT_FOUND = "Não encontramos este resultado. Confira se o link está completo.";
+const RESULT_ERRORS = {
+  400: NOT_FOUND,
+  404: NOT_FOUND,
+  other: "Não foi possível carregar o resultado. Atualize a página em instantes.",
+};
 
 export default function ResultadoClient({ id, initialResult = null }) {
   const router = useRouter();
@@ -45,7 +53,7 @@ export default function ResultadoClient({ id, initialResult = null }) {
         setLoading(false);
       })
       .catch((err) => {
-        setError(err.message);
+        setError(errorMessage(err.status, RESULT_ERRORS));
         setLoading(false);
       });
   }, [id, initialResult]);
@@ -55,7 +63,7 @@ export default function ResultadoClient({ id, initialResult = null }) {
   if (error) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4 px-6">
-        <p className="text-red-600 dark:text-red-400">{error}</p>
+        <p className="text-red-600 dark:text-red-400 text-center">{error}</p>
         <Button onClick={() => router.push("/")} variant="secondary">Voltar ao início</Button>
       </div>
     );
