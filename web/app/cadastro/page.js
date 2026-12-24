@@ -8,12 +8,13 @@ import { ArrowLeft } from "lucide-react";
 import Button from "@/components/Button";
 import ThemeToggle from "@/components/ThemeToggle";
 import { useAuth } from "@/components/AuthProvider";
+import { safeRedirect } from "@/lib/safe-redirect";
 import { getGoogleLoginURL } from "@/lib/api";
 
 export default function RegisterPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectTo = searchParams.get("redirect") || "/";
+  const redirectTo = safeRedirect(searchParams.get("redirect"));
   const { register } = useAuth();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
