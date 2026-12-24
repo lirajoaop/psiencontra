@@ -29,7 +29,7 @@ test("login returns to the requested page", async ({ page }) => {
   await expect(page).toHaveURL("/privacidade");
 });
 
-for (const target of ["https://example.com", "//example.com", "/\\example.com", "javascript:alert(1)"]) {
+for (const target of ["https://example.com", "//example.com", "/.//example.com", "/\\example.com", "javascript:alert(1)"]) {
   test(`login ignores the external redirect ${target}`, async ({ page }) => {
     await page.goto(`/entrar?redirect=${encodeURIComponent(target)}`);
     await login(page);
