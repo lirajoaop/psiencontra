@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/joaop/psiencontra/api/schemas"
 	"github.com/joaop/psiencontra/api/service"
 )
 
@@ -118,8 +119,8 @@ func TestMe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ghostToken, _ := AuthSvc.IssueToken(uuid.New()) // valid JWT, deleted user
-	foreignToken, _ := service.NewAuthService(nil, "other-secret").IssueToken(user.ID)
+	ghostToken, _ := AuthSvc.IssueToken(&schemas.User{ID: uuid.New()}) // valid JWT, deleted user
+	foreignToken, _ := service.NewAuthService(nil, "other-secret").IssueToken(user)
 
 	tests := []struct {
 		name        string

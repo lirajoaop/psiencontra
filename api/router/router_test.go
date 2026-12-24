@@ -113,12 +113,18 @@ func TestRateLimit_ScopesAreIndependent(t *testing.T) {
 }
 
 func TestRequireAuth(t *testing.T) {
-	r, _ := newTestRouter(t)
-	user := uuid.New()
+	r, store := newTestRouter(t)
+	user := &schemas.User{Email: "ana@example.com"}
+	if err := store.Users().Create(user); err != nil {
+		t.Fatal(err)
+	}
 	token, err := handler.AuthSvc.IssueToken(user)
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	ghost, _ := handler.AuthSvc.IssueToken(&schemas.User{ID: uuid.New()})
+	revoked, _ := handler.AuthSvc.IssueToken(&schemas.User{ID: user.ID, TokenVersion: user.TokenVersion + 1})
 
 	tests := []struct {
 		name   string
@@ -127,6 +133,8 @@ func TestRequireAuth(t *testing.T) {
 	}{
 		{"no credentials", nil, http.StatusUnauthorized},
 		{"invalid bearer", func(r *http.Request) { r.Header.Set("Authorization", "Bearer nope") }, http.StatusUnauthorized},
+		{"user no longer exists", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+ghost) }, http.StatusUnauthorized},
+		{"other token version", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+revoked) }, http.StatusUnauthorized},
 		{"bearer token", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) }, http.StatusOK},
 		{"cookie token", func(r *http.Request) {
 			r.AddCookie(&http.Cookie{Name: handler.AuthCookieName, Value: token})
@@ -175,7 +183,7 @@ func TestAnonymousSessionClaimFlow(t *testing.T) {
 	if err := store.Users().Create(user); err != nil {
 		t.Fatal(err)
 	}
-	token, _ := handler.AuthSvc.IssueToken(user.ID)
+	token, _ := handler.AuthSvc.IssueToken(user)
 	bearer := func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) }
 
 	if w := serve(r, http.MethodPost, claimPath, "", bearer); w.Code != http.StatusOK {
@@ -194,7 +202,7 @@ func TestAnonymousSessionClaimFlow(t *testing.T) {
 // OptionalAuth attaches the owner when a valid token is sent and silently
 // ignores invalid tokens instead of rejecting the request.
 func TestOptionalAuth_CreateSession(t *testing.T) {
-	user := uuid.New()
+	user := &schemas.User{ID: uuid.New(), Email: "ana@example.com"}
 	tests := []struct {
 		name      string
 		token     func() string
@@ -206,6 +214,9 @@ func TestOptionalAuth_CreateSession(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r, store := newTestRouter(t)
+			if err := store.Users().Create(user); err != nil {
+				t.Fatal(err)
+			}
 			tok := tt.token()
 			w := serve(r, http.MethodPost, "/api/v1/sessions", "", func(r *http.Request) {
 				r.Header.Set("Authorization", "Bearer "+tok)
@@ -223,8 +234,8 @@ func TestOptionalAuth_CreateSession(t *testing.T) {
 			if (sess.UserID != nil) != tt.wantOwner {
 				t.Errorf("owner = %v, wantOwner %v", sess.UserID, tt.wantOwner)
 			}
-			if tt.wantOwner && *sess.UserID != user {
-				t.Errorf("owner = %v, want %v", *sess.UserID, user)
+			if tt.wantOwner && *sess.UserID != user.ID {
+				t.Errorf("owner = %v, want %v", *sess.UserID, user.ID)
 			}
 		})
 	}

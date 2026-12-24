@@ -1,11 +1,14 @@
 package router
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/joaop/psiencontra/api/config"
 	"github.com/joaop/psiencontra/api/handler"
+	"github.com/joaop/psiencontra/api/service"
 )
 
 const (
@@ -45,9 +48,12 @@ func extractUserID(c *gin.Context) (uuid.UUID, bool) {
 	if token == "" {
 		return uuid.Nil, false
 	}
-	claims, err := handler.AuthSvc.ParseToken(token)
+	user, err := handler.AuthSvc.Authenticate(token)
 	if err != nil {
+		if !errors.Is(err, service.ErrInvalidToken) {
+			config.Log.Error.Printf("authentication failed: %v", err)
+		}
 		return uuid.Nil, false
 	}
-	return claims.UserID, true
+	return user.ID, true
 }

@@ -14,6 +14,9 @@ import (
 	"golang.org/x/oauth2/google"
 )
 
+// ErrGoogleEmailNotVerified means Google did not confirm that the user owns the email.
+var ErrGoogleEmailNotVerified = errors.New("google email not verified")
+
 type GoogleOAuthService struct {
 	config *oauth2.Config
 }
@@ -78,15 +81,26 @@ func (s *GoogleOAuthService) Exchange(ctx context.Context, code string) (*Google
 	if err != nil {
 		return nil, err
 	}
+	return parseGoogleUserInfo(body)
+}
 
-	var info GoogleUserInfo
-	if err := json.Unmarshal(body, &info); err != nil {
+// parseGoogleUserInfo decodes a userinfo response and requires a verified email.
+func parseGoogleUserInfo(body []byte) (*GoogleUserInfo, error) {
+	var payload struct {
+		GoogleUserInfo
+		// Google sends a boolean here and a string in some other endpoints.
+		EmailVerified any `json:"email_verified"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, fmt.Errorf("failed to decode userinfo: %w", err)
 	}
-	if info.Sub == "" || info.Email == "" {
+	if payload.Sub == "" || payload.Email == "" {
 		return nil, errors.New("incomplete user info from google")
 	}
-	return &info, nil
+	if payload.EmailVerified != true && payload.EmailVerified != "true" {
+		return nil, ErrGoogleEmailNotVerified
+	}
+	return &payload.GoogleUserInfo, nil
 }
 
 // GenerateState produces a cryptographically random opaque string used as the

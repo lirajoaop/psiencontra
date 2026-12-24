@@ -38,7 +38,7 @@ export default function LoginPage() {
       router.push(redirectTo);
     } catch (err) {
       if (err.status === 401) {
-        setError("E-mail ou senha incorretos.");
+        setError("E-mail ou senha incorretos. Se você já entrou com o Google, use o botão acima.");
       } else {
         setError("Não foi possível entrar. Tente novamente.");
       }
