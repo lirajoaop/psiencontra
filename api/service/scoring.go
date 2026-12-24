@@ -141,37 +141,25 @@ func normalizeIpsative(ratingsByKey map[string][]float64) map[string]float64 {
 
 // overrideDetailScores rewrites the "score" field inside each entry of a
 // details JSON blob ({"key": {"score": N, "description": "..."}}) using the
-// canonical scores. This keeps the AI-generated descriptions but guarantees
-// that the numeric scores shown in the UI match the deterministic ones.
+// canonical scores. This keeps the AI-generated descriptions of known keys but
+// guarantees that the numeric scores shown in the UI match the ranking.
 func overrideDetailScores(detailsJSON json.RawMessage, canonicalScores map[string]float64) json.RawMessage {
 	if len(detailsJSON) == 0 || len(canonicalScores) == 0 {
 		return detailsJSON
 	}
 
-	var details map[string]struct {
-		Score       float64 `json:"score"`
-		Description string  `json:"description"`
-	}
-	if err := json.Unmarshal(detailsJSON, &details); err != nil {
-		// If the AI returned malformed JSON, rebuild the blob from scratch so
-		// at least the scores match — descriptions will be empty.
-		rebuilt := make(map[string]map[string]any, len(canonicalScores))
-		for key, score := range canonicalScores {
-			rebuilt[key] = map[string]any{"score": score, "description": ""}
-		}
-		if b, err := json.Marshal(rebuilt); err == nil {
-			return b
-		}
-		return detailsJSON
-	}
+	// Entries are decoded one by one so a malformed one only loses its own
+	// description. Malformed details as a whole leave every description empty.
+	var details map[string]json.RawMessage
+	_ = json.Unmarshal(detailsJSON, &details)
 
 	rebuilt := make(map[string]map[string]any, len(canonicalScores))
 	for key, score := range canonicalScores {
-		desc := ""
-		if d, ok := details[key]; ok {
-			desc = d.Description
+		var entry struct {
+			Description string `json:"description"`
 		}
-		rebuilt[key] = map[string]any{"score": score, "description": desc}
+		_ = json.Unmarshal(details[key], &entry)
+		rebuilt[key] = map[string]any{"score": score, "description": removeNUL(entry.Description)}
 	}
 	if b, err := json.Marshal(rebuilt); err == nil {
 		return b

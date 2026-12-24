@@ -36,15 +36,21 @@ type stubAnalyzer struct {
 	err error
 }
 
-func (a *stubAnalyzer) Analyze(string) (*service.AIResult, string, error) {
+func (a *stubAnalyzer) Analyze(_ string, check service.ResultCheck) (*service.AIResult, string, error) {
 	if a.err != nil {
 		return nil, "", a.err
 	}
-	return &service.AIResult{
-		ApproachScores: json.RawMessage(`{"psicanalise":80}`),
-		FieldScores:    json.RawMessage(`{"clinica":70}`),
+	result := &service.AIResult{
+		ApproachScores: json.RawMessage(`{"psicanalise":80,"fenomenologia":70,"comportamental":60,"tcc":50,"junguiana":40,"gestalt":30,"socio_historica":20,"humanismo":10}`),
+		FieldScores:    json.RawMessage(`{"clinica":90,"organizacional":80,"escolar":70,"social":60,"saude":50,"juridica":40,"esporte":30,"neuropsicologia":20,"psicometria":10}`),
 		Summary:        "resumo",
-	}, "gemini", nil
+	}
+	if check != nil {
+		if err := check(result); err != nil {
+			return nil, "", err
+		}
+	}
+	return result, "gemini", nil
 }
 
 type testEnv struct {
@@ -211,6 +217,7 @@ func TestCreateSession(t *testing.T) {
 		{name: "detailed", body: `{"questionnaire_type":"detailed"}`, status: http.StatusOK, wantType: "detailed"},
 		{name: "malformed body falls back to simple", body: `{oops`, status: http.StatusOK, wantType: "simple"},
 		{name: "logged-in user owns the session", user: &user, status: http.StatusOK, wantType: "simple", wantOwner: true},
+		{name: "unknown type", body: `{"questionnaire_type":"quick"}`, status: http.StatusBadRequest},
 		{name: "repository failure", repoErr: errors.New("db down"), status: http.StatusInternalServerError},
 	}
 	for _, tt := range tests {
@@ -247,9 +254,27 @@ func captureErrorLog(t *testing.T) *bytes.Buffer {
 	return &buf
 }
 
+// submission builds the request body the frontend sends for a questionnaire:
+// every question, closed ones with the value of an option.
+func submission(t *testing.T, qType string) string {
+	t.Helper()
+	var body SubmitResponsesRequest
+	for _, q := range service.NewQuestionService().GetShuffledByType(qType) {
+		answer := ResponseInput{QuestionID: q.ID, AnswerValue: "texto livre"}
+		if len(q.Options) > 0 {
+			answer.AnswerValue = q.Options[0].Value
+		}
+		body.Responses = append(body.Responses, answer)
+	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 func TestSubmitResponses(t *testing.T) {
-	detailedQ := service.NewQuestionService().GetAllDetailed()[0]
-	validBody := `{"responses":[{"question_id":` + itoa(detailedQ.ID) + `,"answer_value":"5"}]}`
+	validBody := submission(t, "detailed")
 
 	tests := []struct {
 		name    string
@@ -289,9 +314,16 @@ func TestSubmitResponses(t *testing.T) {
 			wantErr: "answer exceeds 500 character limit",
 		},
 		{
-			name:    "unknown question",
+			name:    "answers of the other questionnaire",
 			path:    sessionPath("responses"),
-			body:    `{"responses":[{"question_id":1,"answer_value":"5"}]}`,
+			body:    submission(t, "simple"),
+			status:  http.StatusBadRequest,
+			wantErr: "invalid responses",
+		},
+		{
+			name:    "incomplete answers",
+			path:    sessionPath("responses"),
+			body:    `{"responses":[{"question_id":101,"answer_value":"5"}]}`,
 			status:  http.StatusBadRequest,
 			wantErr: "invalid responses",
 		},
@@ -354,6 +386,50 @@ func TestSubmitResponses(t *testing.T) {
 			data := decode(t, w)["data"].(map[string]any)
 			if data["ai_provider"] != "gemini" {
 				t.Errorf("ai_provider = %v", data["ai_provider"])
+			}
+		})
+	}
+}
+
+// The session accepts a new submission after an AI failure and refuses it once
+// there is a result.
+func TestSubmitResponses_RetryThenConflict(t *testing.T) {
+	for _, qType := range []string{"simple", "detailed"} {
+		t.Run(qType, func(t *testing.T) {
+			env := setup(t)
+			id := env.newSession(t, nil, qType)
+			submit := req{method: http.MethodPost, path: sessionPath("responses")(id), body: submission(t, qType)}
+
+			env.ai.err = errors.New("all AI providers failed")
+			assertStatus(t, env.do(t, submit), http.StatusBadGateway)
+			env.ai.err = nil
+			assertStatus(t, env.do(t, submit), http.StatusOK)
+
+			w := env.do(t, submit)
+			assertStatus(t, w, http.StatusConflict)
+			if msg := decode(t, w)["error"]; msg != "session already has a result" {
+				t.Errorf("error = %q", msg)
+			}
+		})
+	}
+}
+
+func TestSendSubmitError_Conflicts(t *testing.T) {
+	tests := []struct {
+		err  error
+		want string
+	}{
+		{service.ErrResultExists, "session already has a result"},
+		{service.ErrSubmissionInProgress, "submission already in progress"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.want, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			sendSubmitError(c, tt.err)
+			assertStatus(t, w, http.StatusConflict)
+			if msg := decode(t, w)["error"]; msg != tt.want {
+				t.Errorf("error = %q, want %q", msg, tt.want)
 			}
 		})
 	}
@@ -509,9 +585,4 @@ func TestGetUserHistory(t *testing.T) {
 
 func sessionPath(suffix string) func(uuid.UUID) string {
 	return func(id uuid.UUID) string { return "/sessions/" + id.String() + "/" + suffix }
-}
-
-func itoa(n int) string {
-	b, _ := json.Marshal(n)
-	return string(b)
 }

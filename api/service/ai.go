@@ -38,6 +38,10 @@ type LLMProvider interface {
 	Generate(prompt string) (*AIResult, error)
 }
 
+// ResultCheck validates an AI answer. An error counts as a failure of the
+// provider that produced it, and must not quote the answer because it is logged.
+type ResultCheck func(*AIResult) error
+
 // AIService tries each configured provider in order and returns the first
 // successful result (Gemini first, Groq as fallback).
 type AIService struct {
@@ -72,9 +76,10 @@ func NewAIServiceWithProviders(providers ...LLMProvider) *AIService {
 }
 
 // Analyze sends the prompt to each provider in order, falling back to the
-// next one on failure. It returns the result and the name of the provider
-// that produced it.
-func (s *AIService) Analyze(prompt string) (*AIResult, string, error) {
+// next one on failure or when check rejects the answer. A nil check accepts
+// anything. It returns the result and the name of the provider that produced
+// it.
+func (s *AIService) Analyze(prompt string, check ResultCheck) (*AIResult, string, error) {
 	if len(s.providers) == 0 {
 		return nil, "", fmt.Errorf("no AI provider configured")
 	}
@@ -82,6 +87,9 @@ func (s *AIService) Analyze(prompt string) (*AIResult, string, error) {
 	var lastErr error
 	for i, p := range s.providers {
 		result, err := p.Generate(prompt)
+		if err == nil && check != nil {
+			err = check(result)
+		}
 		if err == nil {
 			return result, p.Name(), nil
 		}
@@ -292,6 +300,11 @@ func parseAIResponse(text string) (*AIResult, error) {
 	}
 
 	return &result, nil
+}
+
+// removeNUL drops NUL characters, which Postgres rejects in text and jsonb.
+func removeNUL(text string) string {
+	return strings.ReplaceAll(text, "\x00", "")
 }
 
 func repairJSON(text string) string {

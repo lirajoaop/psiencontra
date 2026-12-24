@@ -27,11 +27,13 @@ type Store struct {
 	nextID    uint
 
 	// Error injection: when non-nil, the matching operation fails with it.
-	CreateSessionErr error
-	FindSessionErr   error
-	ClaimErr         error
-	CreateResultErr  error
-	HistoryErr       error
+	CreateSessionErr    error
+	FindSessionErr      error
+	ClaimErr            error
+	ReplaceResponsesErr error
+	CreateResultErr     error
+	ResultExistsErr     error
+	HistoryErr          error
 }
 
 func New() *Store {
@@ -129,14 +131,19 @@ func (r *Sessions) FindCompletedByUserID(userID uuid.UUID) ([]schemas.Session, e
 
 type Responses struct{ s *Store }
 
-func (r *Responses) CreateBatch(responses []schemas.Response) error {
+func (r *Responses) ReplaceForSession(sessionID uuid.UUID, responses []schemas.Response) error {
 	r.s.mu.Lock()
 	defer r.s.mu.Unlock()
+	if r.s.ReplaceResponsesErr != nil {
+		return r.s.ReplaceResponsesErr
+	}
+	stored := make([]schemas.Response, 0, len(responses))
 	for _, resp := range responses {
 		r.s.nextID++
 		resp.ID = r.s.nextID
-		r.s.responses[resp.SessionID] = append(r.s.responses[resp.SessionID], resp)
+		stored = append(stored, resp)
 	}
+	r.s.responses[sessionID] = stored
 	return nil
 }
 
@@ -158,11 +165,24 @@ func (r *Results) Create(res *schemas.Result) error {
 	if r.s.CreateResultErr != nil {
 		return r.s.CreateResultErr
 	}
+	if _, ok := r.s.results[res.SessionID]; ok {
+		return gorm.ErrDuplicatedKey
+	}
 	r.s.nextID++
 	res.ID = r.s.nextID
 	cp := *res
 	r.s.results[res.SessionID] = &cp
 	return nil
+}
+
+func (r *Results) ExistsForSession(sessionID uuid.UUID) (bool, error) {
+	r.s.mu.Lock()
+	defer r.s.mu.Unlock()
+	if r.s.ResultExistsErr != nil {
+		return false, r.s.ResultExistsErr
+	}
+	_, ok := r.s.results[sessionID]
+	return ok, nil
 }
 
 func (r *Results) FindBySessionID(sessionID uuid.UUID) (*schemas.Result, error) {
