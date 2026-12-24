@@ -19,7 +19,7 @@ export default function Privacidade() {
 
         <section className="space-y-4 mb-8">
           <h2 className="text-xl font-semibold text-violet-800 dark:text-violet-300">
-            O que o PsiEncontra é — e o que não é
+            O que o PsiEncontra é e o que não é
           </h2>
           <p>
             O PsiEncontra é uma <strong>ferramenta de autorreflexão</strong> voltada a
@@ -46,7 +46,8 @@ export default function Privacidade() {
             </li>
             <li>
               <strong>Metadados técnicos</strong> mínimos (data/hora da sessão, tipo de
-              questionário escolhido).
+              questionário escolhido) e o endereço IP, usado para limitar abusos e
+              presente nos registros de acesso dos servidores.
             </li>
           </ul>
           <p>
@@ -75,9 +76,18 @@ export default function Privacidade() {
             Com quem compartilhamos
           </h2>
           <p>
-            Suas respostas do modo rápido são enviadas a provedores de IA (Google Gemini
-            e, como fallback, Groq) para gerar a análise interpretativa. Nenhum outro
-            terceiro recebe seus dados. Não vendemos nem cedemos dados a anunciantes.
+            Os textos do resultado são gerados por provedores de IA: o Google Gemini e,
+            quando ele falha, a Groq. No modo rápido, eles recebem as suas respostas,
+            inclusive os textos livres. No modo detalhado, recebem apenas as pontuações
+            já calculadas. Seu nome e seu e-mail não são enviados.
+          </p>
+          <p>
+            O site é hospedado na Vercel, e a API e o banco de dados, na Railway. Não
+            vendemos nem cedemos dados a anunciantes.
+          </p>
+          <p>
+            <strong>Quem tiver o link do seu resultado consegue abri-lo</strong>, sem
+            precisar de conta. Compartilhe o link apenas com quem você quer que veja.
           </p>
         </section>
 
@@ -117,10 +127,13 @@ export default function Privacidade() {
             Segurança
           </h2>
           <p>
-            Senhas são armazenadas com hash bcrypt, tráfego é servido sob HTTPS e tokens
-            de autenticação são emitidos como cookies HttpOnly. Ainda assim, nenhum
-            sistema é 100% à prova de incidentes — por isso recomendamos não inserir no
-            questionário informações identificáveis de terceiros.
+            Senhas são armazenadas com hash bcrypt e o tráfego é servido sob HTTPS. Ao
+            entrar na conta, o token de acesso, válido por 7 dias, fica em um cookie
+            HttpOnly e também no armazenamento local do navegador, porque alguns
+            navegadores bloqueiam o cookie. Em computadores compartilhados, saia da conta
+            ao terminar. Nenhum sistema é totalmente à prova de incidentes. Por isso,
+            recomendamos não inserir no questionário informações que identifiquem
+            terceiros.
           </p>
         </section>
 
