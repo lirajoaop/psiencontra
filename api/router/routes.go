@@ -5,11 +5,16 @@ import (
 	"github.com/joaop/psiencontra/api/handler"
 )
 
+// maxBodyBytes fits the largest legitimate submission with room to spare: 15
+// answers of 500 characters, up to 12 bytes each when escaped, is about 90 KB.
+const maxBodyBytes = 128 << 10
+
 func SetupRoutes(r *gin.Engine) {
 	v1 := r.Group("/api/v1")
 
 	// Global rate limit: 60 req/min per IP (burst of 10).
 	v1.Use(RateLimit(60, 10))
+	v1.Use(LimitBody(maxBodyBytes))
 
 	{
 		v1.GET("/health", handler.HealthCheck)
