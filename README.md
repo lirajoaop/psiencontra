@@ -236,7 +236,7 @@ Student can export the full result as a PDF
 ### Prerequisites
 
 - [Go 1.27.5+](https://go.dev/dl/)
-- [Node.js 18+](https://nodejs.org/)
+- [Node.js 20.9+](https://nodejs.org/)
 - [Docker](https://www.docker.com/) (for PostgreSQL)
 - An API key from [Google Gemini](https://aistudio.google.com/apikey) and/or [Groq](https://console.groq.com/)
 - (Optional) Google OAuth credentials for "Sign in with Google"
