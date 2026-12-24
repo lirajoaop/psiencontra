@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { ImageResponse } from "next/og";
 import QRCode from "qrcode";
 import StoryCard from "@/components/StoryCard";
@@ -11,33 +13,27 @@ import {
 
 export const runtime = "nodejs";
 
-const FONT_URLS = {
-  frauncesRegular:
-    "https://cdn.jsdelivr.net/fontsource/fonts/fraunces@latest/latin-400-normal.ttf",
-  frauncesItalic:
-    "https://cdn.jsdelivr.net/fontsource/fonts/fraunces@latest/latin-400-italic.ttf",
-  geistRegular:
-    "https://cdn.jsdelivr.net/fontsource/fonts/geist-sans@latest/latin-400-normal.ttf",
-  geistMedium:
-    "https://cdn.jsdelivr.net/fontsource/fonts/geist-sans@latest/latin-500-normal.ttf",
-  geistSemibold:
-    "https://cdn.jsdelivr.net/fontsource/fonts/geist-sans@latest/latin-600-normal.ttf",
-};
+const FONT_DIR = join(process.cwd(), "assets", "fonts");
 
-let fontCache = null;
-async function loadFonts() {
-  if (fontCache) return fontCache;
-  const entries = await Promise.all(
-    Object.entries(FONT_URLS).map(async ([k, url]) => [
-      k,
-      await fetch(url).then((r) => {
-        if (!r.ok) throw new Error(`Font ${k} returned ${r.status}`);
-        return r.arrayBuffer();
-      }),
-    ]),
-  );
-  fontCache = Object.fromEntries(entries);
-  return fontCache;
+let fontsPromise = null;
+function loadFonts() {
+  fontsPromise ??= Promise.all([
+    readFile(join(FONT_DIR, "fraunces-regular.ttf")),
+    readFile(join(FONT_DIR, "fraunces-italic.ttf")),
+    readFile(join(FONT_DIR, "geist-regular.ttf")),
+    readFile(join(FONT_DIR, "geist-medium.ttf")),
+    readFile(join(FONT_DIR, "geist-semibold.ttf")),
+  ]).then(([frauncesRegular, frauncesItalic, geistRegular, geistMedium, geistSemibold]) => [
+    { name: "Fraunces", data: frauncesRegular, weight: 400, style: "normal" },
+    { name: "Fraunces", data: frauncesItalic, weight: 400, style: "italic" },
+    { name: "Geist", data: geistRegular, weight: 400, style: "normal" },
+    { name: "Geist", data: geistMedium, weight: 500, style: "normal" },
+    { name: "Geist", data: geistSemibold, weight: 600, style: "normal" },
+  ]).catch((err) => {
+    fontsPromise = null;
+    throw err;
+  });
+  return fontsPromise;
 }
 
 function parseScores(v) {
@@ -115,13 +111,7 @@ export async function GET(request, { params }) {
     {
       width: 1080,
       height: 1920,
-      fonts: [
-        { name: "Fraunces", data: fonts.frauncesRegular, weight: 400, style: "normal" },
-        { name: "Fraunces", data: fonts.frauncesItalic, weight: 400, style: "italic" },
-        { name: "Geist", data: fonts.geistRegular, weight: 400, style: "normal" },
-        { name: "Geist", data: fonts.geistMedium, weight: 500, style: "normal" },
-        { name: "Geist", data: fonts.geistSemibold, weight: 600, style: "normal" },
-      ],
+      fonts,
       headers: {
         "cache-control": "public, immutable, no-transform, max-age=31536000",
       },
