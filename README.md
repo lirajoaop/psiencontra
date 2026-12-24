@@ -315,6 +315,16 @@ go test -race -cover ./...
 
 They cover the ipsative scoring engine, the Gemini → Groq fallback, the per-IP rate limiter, JWT auth (cookie and Bearer), the anonymous-session claim flow and the HTTP handlers. CI runs them on every push and pull request to `main`, together with `gofmt`, `go vet` and a production build of the frontend.
 
+The frontend has Playwright tests that run the production build against a stub API:
+
+```bash
+cd web
+npx playwright install chromium   # first time only
+npm run test:e2e
+```
+
+They cover both questionnaires, login, history, logout, the Google callback, the security headers and the CSP, on desktop and mobile viewports.
+
 ## Production Deployment
 
 | Service | Platform | URL |
