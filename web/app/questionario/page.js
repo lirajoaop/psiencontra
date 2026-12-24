@@ -19,6 +19,13 @@ const BLOCK_LABELS = {
   reflection: "Reflexão Pessoal",
 };
 
+const SUBMIT_ERRORS = {
+  429: "Muitos envios em sequência. Aguarde um minuto e tente novamente. Suas respostas foram mantidas nesta página.",
+  502: "A análise por IA está indisponível no momento. Suas respostas foram mantidas nesta página. Tente novamente em instantes.",
+};
+const SUBMIT_ERROR_DEFAULT =
+  "Não foi possível enviar suas respostas. Elas foram mantidas nesta página. Tente novamente em instantes.";
+
 export default function Questionario() {
   const router = useRouter();
   const [questionnaireType, setQuestionnaireType] = useState(null);
@@ -124,7 +131,7 @@ export default function Questionario() {
       await submitResponses(sessionId, responsePayload);
       router.push(`/resultado/${sessionId}`);
     } catch (err) {
-      setError(err.message);
+      setError(SUBMIT_ERRORS[err.status] || SUBMIT_ERROR_DEFAULT);
       setSubmitting(false);
     }
   }
