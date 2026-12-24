@@ -16,7 +16,7 @@ Psychology students, especially in their first semesters, are confronted with a 
 
 PsiEncontra offers two questionnaire modes that explore the student's view on topics such as human suffering, therapeutic methods, contexts of practice and the role of the psychologist:
 
-- **Simple mode** — 15 questions combining multiple-choice and open-ended items. Scores are produced by an AI (Google Gemini, with Groq Llama as fallback) that interprets vocabulary, references and reasoning.
+- **Simple mode** — 15 questions combining multiple-choice and open-ended items. Scores are produced by an AI (Google Gemini, with Groq as fallback) that interprets vocabulary, references and reasoning.
 - **Detailed mode** — ~76 Likert items (1–5) distributed across 8 approaches (5 items each, 4 pro-construct + 1 reverse-coded) and 9 fields (4 items each). Scores are computed by a **deterministic ipsative algorithm** on the backend; the AI is used only to write personalized descriptions for each result.
 
 Both modes generate:
@@ -119,7 +119,7 @@ See [`api/service/scoring.go`](api/service/scoring.go) for the implementation.
 
 ### AI
 - **Google Gemini Flash-Lite** — primary analysis provider (`gemini-flash-lite-latest` by default, configurable with `GEMINI_MODEL`)
-- **Groq Llama 3.3 70B** — fallback provider
+- **Groq** (`openai/gpt-oss-20b`) — fallback provider
 
 ### Infrastructure
 - **PostgreSQL** — relational database (users, sessions, responses, results)
@@ -236,7 +236,7 @@ Student can export the full result as a PDF
 ### Prerequisites
 
 - [Go 1.25+](https://go.dev/dl/)
-- [Node.js 18+](https://nodejs.org/)
+- [Node.js 20.9+](https://nodejs.org/)
 - [Docker](https://www.docker.com/) (for PostgreSQL)
 - An API key from [Google Gemini](https://aistudio.google.com/apikey) and/or [Groq](https://console.groq.com/)
 - (Optional) Google OAuth credentials for "Sign in with Google"
@@ -326,6 +326,7 @@ They cover the ipsative scoring engine, the Gemini → Groq fallback, the per-IP
 
 **Vercel (frontend):**
 - `NEXT_PUBLIC_API_URL` — API URL + `/api/v1`
+- `NEXT_PUBLIC_SITE_URL` — public site URL, used in share links, the Story QR code and page metadata
 
 **Railway (API):**
 - `DATABASE_URL` — provided automatically by Railway PostgreSQL

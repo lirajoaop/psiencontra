@@ -303,7 +303,7 @@ export default function ResultadoClient({ id, initialResult = null }) {
         <p className="text-center text-xs text-gray-400 mt-8">
           {result.questionnaire_type === "detailed"
             ? "Questionário Detalhado · Scoring psicométrico determinístico (ipsativo)"
-            : `Questionário Rápido · Análise por ${result.ai_provider === "gemini" ? "Google Gemini" : "Groq (Llama 3.3)"}`}
+            : `Questionário Rápido · Análise por ${result.ai_provider === "gemini" ? "Google Gemini" : "Groq"}`}
         </p>
       </div>
     </main>
