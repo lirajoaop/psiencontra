@@ -34,10 +34,18 @@ func TestAIService_Analyze(t *testing.T) {
 	okGemini := &AIResult{Summary: "from gemini"}
 	okGroq := &AIResult{Summary: "from groq"}
 
+	rejectGemini := func(r *AIResult) error {
+		if r == okGemini {
+			return errors.New("answer rejected")
+		}
+		return nil
+	}
+
 	tests := []struct {
 		name         string
 		gemini       *fakeProvider // nil = not configured
 		groq         *fakeProvider
+		check        ResultCheck
 		wantProvider string
 		wantSummary  string
 		wantErr      string
@@ -79,6 +87,21 @@ func TestAIService_Analyze(t *testing.T) {
 			wantErr: "gemini down",
 		},
 		{
+			name:         "rejected gemini answer falls back to groq",
+			gemini:       &fakeProvider{name: "gemini", result: okGemini},
+			groq:         &fakeProvider{name: "groq", result: okGroq},
+			check:        rejectGemini,
+			wantProvider: "groq",
+			wantSummary:  "from groq",
+			wantGroqCall: 1,
+		},
+		{
+			name:    "rejected answer without fallback is an error",
+			gemini:  &fakeProvider{name: "gemini", result: okGemini},
+			check:   rejectGemini,
+			wantErr: "answer rejected",
+		},
+		{
 			name:    "no provider configured",
 			wantErr: "no AI provider configured",
 		},
@@ -95,7 +118,7 @@ func TestAIService_Analyze(t *testing.T) {
 			}
 			svc := NewAIServiceWithProviders(providers...)
 
-			result, provider, err := svc.Analyze("prompt")
+			result, provider, err := svc.Analyze("prompt", tt.check)
 
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
@@ -342,7 +365,7 @@ func TestProviders_ErrorsCarryNoSensitiveData(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("err = %v, want containing %q", err, tt.wantErr)
 				}
-				_, _, _ = svc.Analyze(prompt)
+				_, _, _ = svc.Analyze(prompt, nil)
 				if !strings.Contains(logged.String(), tt.wantErr) {
 					t.Errorf("fallback log = %q, want containing %q", logged, tt.wantErr)
 				}

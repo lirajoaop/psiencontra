@@ -1,6 +1,16 @@
 package service
 
-import "math/rand/v2"
+import (
+	"math/rand/v2"
+	"slices"
+	"strings"
+)
+
+// Questionnaire types stored in Session.QuestionnaireType.
+const (
+	QuestionnaireSimple   = "simple"
+	QuestionnaireDetailed = "detailed"
+)
 
 type Option struct {
 	Label   string `json:"label"`
@@ -22,6 +32,16 @@ type Question struct {
 	Reversed bool `json:"reversed,omitempty"`
 }
 
+// accepts reports whether value is a valid answer. Closed questions take the
+// value of one of their options; open-ended ones take any text, even empty,
+// except NUL characters, which Postgres cannot store.
+func (q Question) accepts(value string) bool {
+	if q.Type == "open_ended" {
+		return !strings.Contains(value, "\x00")
+	}
+	return slices.ContainsFunc(q.Options, func(o Option) bool { return o.Value == value })
+}
+
 type QuestionService struct{}
 
 func NewQuestionService() *QuestionService {
@@ -37,7 +57,7 @@ func (s *QuestionService) GetAllDetailed() []Question {
 }
 
 func (s *QuestionService) GetByType(qType string) []Question {
-	if qType == "detailed" {
+	if qType == QuestionnaireDetailed {
 		return s.GetAllDetailed()
 	}
 	return s.GetAll()
@@ -52,7 +72,7 @@ func (s *QuestionService) GetAllShuffled() []Question {
 }
 
 func (s *QuestionService) GetShuffledByType(qType string) []Question {
-	if qType == "detailed" {
+	if qType == QuestionnaireDetailed {
 		return shuffleQuestions(detailedQuestions)
 	}
 	return shuffleQuestions(questions)
