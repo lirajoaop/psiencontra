@@ -1,10 +1,12 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/joaop/psiencontra/api/config"
 	"github.com/joaop/psiencontra/api/service"
 )
 
@@ -56,11 +58,28 @@ func SubmitResponses(c *gin.Context) {
 
 	result, err := SessionSvc.SubmitResponses(id, inputs)
 	if err != nil {
-		sendError(c, http.StatusInternalServerError, err.Error())
+		sendSubmitError(c, err)
 		return
 	}
 
 	sendSuccess(c, result)
+}
+
+// sendSubmitError maps a submission failure to a stable public message. Server
+// side failures are logged with their cause.
+func sendSubmitError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, service.ErrSessionNotFound):
+		sendError(c, http.StatusNotFound, "session not found")
+	case errors.Is(err, service.ErrInvalidResponses):
+		sendError(c, http.StatusBadRequest, "invalid responses")
+	case errors.Is(err, service.ErrAIAnalysisFailed):
+		config.Log.Error.Printf("submit responses failed: %v", err)
+		sendError(c, http.StatusBadGateway, "AI analysis failed")
+	default:
+		config.Log.Error.Printf("submit responses failed: %v", err)
+		sendError(c, http.StatusInternalServerError, "failed to process responses")
+	}
 }
 
 func GetUserHistory(c *gin.Context) {
@@ -110,7 +129,12 @@ func ClaimSession(c *gin.Context) {
 	}
 
 	if err := SessionSvc.ClaimSession(sessionID, userID); err != nil {
-		sendError(c, http.StatusConflict, err.Error())
+		if errors.Is(err, service.ErrSessionNotClaimable) {
+			sendError(c, http.StatusConflict, "session not found or already claimed")
+			return
+		}
+		config.Log.Error.Printf("claim session failed: %v", err)
+		sendError(c, http.StatusInternalServerError, "failed to claim session")
 		return
 	}
 

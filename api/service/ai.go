@@ -3,9 +3,12 @@ package service
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +20,10 @@ const (
 	// defaultGeminiModel follows Google's current Flash-Lite release. Override with GEMINI_MODEL.
 	defaultGeminiModel = "gemini-flash-lite-latest"
 	defaultGroqURL     = "https://api.groq.com/openai/v1/chat/completions"
+
+	// Caps on how much of a provider response is read into memory.
+	maxErrorBodyBytes    = 64 << 10
+	maxResponseBodyBytes = 1 << 20
 )
 
 // geminiURL returns the generateContent endpoint for a Gemini model.
@@ -103,8 +110,6 @@ type groqProvider struct {
 func (p *groqProvider) Name() string { return "groq" }
 
 func (p *geminiProvider) Generate(prompt string) (*AIResult, error) {
-	url := p.baseURL + "?key=" + p.apiKey
-
 	body := map[string]any{
 		"contents": []map[string]any{
 			{
@@ -120,22 +125,6 @@ func (p *geminiProvider) Generate(prompt string) (*AIResult, error) {
 		},
 	}
 
-	jsonBody, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-
-	resp, err := p.httpClient.Post(url, "application/json", bytes.NewReader(jsonBody))
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("gemini API error %d: %s", resp.StatusCode, string(respBody))
-	}
-
 	var geminiResp struct {
 		Candidates []struct {
 			Content struct {
@@ -146,7 +135,8 @@ func (p *geminiProvider) Generate(prompt string) (*AIResult, error) {
 		} `json:"candidates"`
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(&geminiResp); err != nil {
+	headers := map[string]string{"x-goog-api-key": p.apiKey}
+	if err := postJSON(p.httpClient, p.Name(), p.baseURL, headers, body, &geminiResp); err != nil {
 		return nil, err
 	}
 
@@ -159,7 +149,6 @@ func (p *geminiProvider) Generate(prompt string) (*AIResult, error) {
 }
 
 func (p *groqProvider) Generate(prompt string) (*AIResult, error) {
-
 	body := map[string]any{
 		"model": "openai/gpt-oss-20b",
 		"messages": []map[string]string{
@@ -171,29 +160,6 @@ func (p *groqProvider) Generate(prompt string) (*AIResult, error) {
 		"response_format": map[string]string{"type": "json_object"},
 	}
 
-	jsonBody, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest("POST", p.url, bytes.NewReader(jsonBody))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+p.apiKey)
-
-	resp, err := p.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("groq API error %d: %s", resp.StatusCode, string(respBody))
-	}
-
 	var groqResp struct {
 		Choices []struct {
 			Message struct {
@@ -202,7 +168,8 @@ func (p *groqProvider) Generate(prompt string) (*AIResult, error) {
 		} `json:"choices"`
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(&groqResp); err != nil {
+	headers := map[string]string{"Authorization": "Bearer " + p.apiKey}
+	if err := postJSON(p.httpClient, p.Name(), p.url, headers, body, &groqResp); err != nil {
 		return nil, err
 	}
 
@@ -211,6 +178,100 @@ func (p *groqProvider) Generate(prompt string) (*AIResult, error) {
 	}
 
 	return parseAIResponse(groqResp.Choices[0].Message.Content)
+}
+
+// postJSON sends body to a provider and decodes a 200 response into out. Its
+// errors never quote the response, which can carry generated text.
+func postJSON(client *http.Client, provider, url string, headers map[string]string, body, out any) error {
+	jsonBody, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(jsonBody))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("%s request failed: %w", provider, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
+		return fmt.Errorf("%s API error %d%s", provider, resp.StatusCode, providerErrorCodes(respBody))
+	}
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+	if err != nil {
+		return fmt.Errorf("failed to read %s response: %w", provider, err)
+	}
+	if err := json.Unmarshal(respBody, out); err != nil {
+		return fmt.Errorf("failed to decode %s response: %s", provider, describeJSONError(err))
+	}
+	return nil
+}
+
+// errorCodePattern matches machine-readable codes such as RESOURCE_EXHAUSTED or
+// json_validate_failed, and rejects free text.
+var errorCodePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$`)
+
+// providerErrorCodes extracts the machine-readable codes from a Gemini or Groq
+// error body, formatted as " (code, code)". Free-text fields are left out
+// because they can echo the prompt or the generated answer.
+func providerErrorCodes(body []byte) string {
+	var parsed struct {
+		Error struct {
+			Status  string `json:"status"`
+			Type    string `json:"type"`
+			Code    any    `json:"code"`
+			Details []struct {
+				Reason string `json:"reason"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return ""
+	}
+
+	candidates := []string{parsed.Error.Status, parsed.Error.Type}
+	if code, ok := parsed.Error.Code.(string); ok {
+		candidates = append(candidates, code)
+	}
+	for _, d := range parsed.Error.Details {
+		candidates = append(candidates, d.Reason)
+	}
+
+	var codes []string
+	for _, c := range candidates {
+		if errorCodePattern.MatchString(c) && !slices.Contains(codes, c) {
+			codes = append(codes, c)
+		}
+	}
+	if len(codes) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(codes, ", ") + ")"
+}
+
+// describeJSONError says where decoding stopped without quoting the payload.
+func describeJSONError(err error) string {
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &syntaxErr):
+		return fmt.Sprintf("syntax error at byte %d", syntaxErr.Offset)
+	case errors.As(err, &typeErr):
+		return fmt.Sprintf("unexpected type at byte %d", typeErr.Offset)
+	default:
+		return "invalid JSON"
+	}
 }
 
 func parseAIResponse(text string) (*AIResult, error) {
@@ -226,7 +287,7 @@ func parseAIResponse(text string) (*AIResult, error) {
 		// Try to repair common JSON issues from LLMs
 		repaired := repairJSON(text)
 		if err2 := json.Unmarshal([]byte(repaired), &result); err2 != nil {
-			return nil, fmt.Errorf("failed to parse AI JSON: %w\nraw: %s", err, text[:min(len(text), 500)])
+			return nil, fmt.Errorf("failed to parse AI JSON (%d bytes): %s", len(text), describeJSONError(err))
 		}
 	}
 

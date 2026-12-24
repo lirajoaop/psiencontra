@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -235,6 +237,16 @@ func TestCreateSession(t *testing.T) {
 	}
 }
 
+// captureErrorLog redirects the error log to a buffer for the current test.
+func captureErrorLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	previous := config.Log
+	config.Log = &config.Logger{Info: newDiscardLogger(), Error: log.New(&buf, "", 0)}
+	t.Cleanup(func() { config.Log = previous })
+	return &buf
+}
+
 func TestSubmitResponses(t *testing.T) {
 	detailedQ := service.NewQuestionService().GetAllDetailed()[0]
 	validBody := `{"responses":[{"question_id":` + itoa(detailedQ.ID) + `,"answer_value":"5"}]}`
@@ -244,8 +256,10 @@ func TestSubmitResponses(t *testing.T) {
 		path    func(sessionID uuid.UUID) string
 		body    string
 		aiErr   error
+		setup   func(*memrepo.Store)
 		status  int
-		errPart string
+		wantErr string
+		wantLog string
 	}{
 		{
 			name:   "success",
@@ -258,36 +272,62 @@ func TestSubmitResponses(t *testing.T) {
 			path:    func(uuid.UUID) string { return "/sessions/not-a-uuid/responses" },
 			body:    validBody,
 			status:  http.StatusBadRequest,
-			errPart: "invalid session id",
+			wantErr: "invalid session id",
 		},
 		{
 			name:    "missing responses field",
 			path:    func(id uuid.UUID) string { return "/sessions/" + id.String() + "/responses" },
 			body:    `{}`,
 			status:  http.StatusBadRequest,
-			errPart: "invalid request body",
+			wantErr: "invalid request body",
 		},
 		{
 			name:    "answer over 500 characters",
 			path:    func(id uuid.UUID) string { return "/sessions/" + id.String() + "/responses" },
 			body:    `{"responses":[{"question_id":1,"answer_value":"` + strings.Repeat("á", 501) + `"}]}`,
 			status:  http.StatusBadRequest,
-			errPart: "500 character limit",
+			wantErr: "answer exceeds 500 character limit",
+		},
+		{
+			name:    "unknown question",
+			path:    sessionPath("responses"),
+			body:    `{"responses":[{"question_id":1,"answer_value":"5"}]}`,
+			status:  http.StatusBadRequest,
+			wantErr: "invalid responses",
 		},
 		{
 			name:    "AI providers down",
 			path:    func(id uuid.UUID) string { return "/sessions/" + id.String() + "/responses" },
 			body:    validBody,
-			aiErr:   errors.New("all AI providers failed"),
+			aiErr:   errors.New("all AI providers failed: gemini API error 503"),
+			status:  http.StatusBadGateway,
+			wantErr: "AI analysis failed",
+			wantLog: "gemini API error 503",
+		},
+		{
+			name:    "session lookup fails",
+			path:    sessionPath("responses"),
+			body:    validBody,
+			setup:   func(s *memrepo.Store) { s.FindSessionErr = errors.New("dial tcp 10.0.0.1:5432") },
 			status:  http.StatusInternalServerError,
-			errPart: "AI analysis failed",
+			wantErr: "failed to process responses",
+			wantLog: "dial tcp 10.0.0.1:5432",
+		},
+		{
+			name:    "result cannot be saved",
+			path:    sessionPath("responses"),
+			body:    validBody,
+			setup:   func(s *memrepo.Store) { s.CreateResultErr = errors.New("duplicate key value") },
+			status:  http.StatusInternalServerError,
+			wantErr: "failed to process responses",
+			wantLog: "duplicate key value",
 		},
 		{
 			name:    "unknown session",
 			path:    func(uuid.UUID) string { return "/sessions/" + uuid.NewString() + "/responses" },
 			body:    validBody,
-			status:  http.StatusInternalServerError,
-			errPart: "session not found",
+			status:  http.StatusNotFound,
+			wantErr: "session not found",
 		},
 	}
 	for _, tt := range tests {
@@ -295,12 +335,19 @@ func TestSubmitResponses(t *testing.T) {
 			env := setup(t)
 			env.ai.err = tt.aiErr
 			id := env.newSession(t, nil, "detailed")
+			if tt.setup != nil {
+				tt.setup(env.store)
+			}
+			logged := captureErrorLog(t)
 
 			w := env.do(t, req{method: http.MethodPost, path: tt.path(id), body: tt.body})
 			assertStatus(t, w, tt.status)
-			if tt.errPart != "" {
-				if msg, _ := decode(t, w)["error"].(string); !strings.Contains(msg, tt.errPart) {
-					t.Errorf("error = %q, want containing %q", msg, tt.errPart)
+			if !strings.Contains(logged.String(), tt.wantLog) || (tt.wantLog == "") != (logged.Len() == 0) {
+				t.Errorf("log = %q, want %q", logged, tt.wantLog)
+			}
+			if tt.wantErr != "" {
+				if msg, _ := decode(t, w)["error"].(string); msg != tt.wantErr {
+					t.Errorf("error = %q, want %q", msg, tt.wantErr)
 				}
 				return
 			}
@@ -319,20 +366,31 @@ func TestClaimSession(t *testing.T) {
 		owner  *uuid.UUID
 		path   func(uuid.UUID) string
 		user   *uuid.UUID
+		dbErr  error
 		status int
+		errMsg string
 	}{
-		{"claims anonymous session", nil, sessionPath("claim"), &alice, http.StatusOK},
-		{"unauthenticated", nil, sessionPath("claim"), nil, http.StatusUnauthorized},
-		{"invalid id", nil, func(uuid.UUID) string { return "/sessions/x/claim" }, &alice, http.StatusBadRequest},
-		{"already owned", &bob, sessionPath("claim"), &alice, http.StatusConflict},
-		{"unknown session", nil, func(uuid.UUID) string { return "/sessions/" + uuid.NewString() + "/claim" }, &alice, http.StatusConflict},
+		{"claims anonymous session", nil, sessionPath("claim"), &alice, nil, http.StatusOK, ""},
+		{"unauthenticated", nil, sessionPath("claim"), nil, nil, http.StatusUnauthorized, "unauthorized"},
+		{"invalid id", nil, func(uuid.UUID) string { return "/sessions/x/claim" }, &alice, nil, http.StatusBadRequest, "invalid session id"},
+		{"already owned", &bob, sessionPath("claim"), &alice, nil, http.StatusConflict, "session not found or already claimed"},
+		{"unknown session", nil, func(uuid.UUID) string { return "/sessions/" + uuid.NewString() + "/claim" }, &alice, nil, http.StatusConflict, "session not found or already claimed"},
+		{"repository failure", nil, sessionPath("claim"), &alice, errors.New("dial tcp 10.0.0.1:5432"), http.StatusInternalServerError, "failed to claim session"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := setup(t)
 			id := env.newSession(t, tt.owner, "simple")
+			env.store.ClaimErr = tt.dbErr
+			logged := captureErrorLog(t)
 			w := env.do(t, req{method: http.MethodPost, path: tt.path(id), user: tt.user})
 			assertStatus(t, w, tt.status)
+			if msg, _ := decode(t, w)["error"].(string); msg != tt.errMsg {
+				t.Errorf("error = %q, want %q", msg, tt.errMsg)
+			}
+			if tt.dbErr != nil && !strings.Contains(logged.String(), tt.dbErr.Error()) {
+				t.Errorf("log = %q, want the cause %q", logged, tt.dbErr)
+			}
 			if tt.status == http.StatusOK {
 				sess, _ := SessionSvc.GetSession(id)
 				if sess.UserID == nil || *sess.UserID != *tt.user {
