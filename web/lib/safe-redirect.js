@@ -5,7 +5,9 @@ export function safeRedirect(target) {
   if (!target || !target.startsWith("/")) return "/";
   try {
     const url = new URL(target, BASE);
-    return url.origin === BASE ? url.pathname + url.search + url.hash : "/";
+    // Normalizing "/.//host" yields "//host", which browsers read as another site.
+    if (url.origin !== BASE || url.pathname.startsWith("//")) return "/";
+    return url.pathname + url.search + url.hash;
   } catch {
     return "/";
   }
