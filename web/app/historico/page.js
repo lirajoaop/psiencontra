@@ -58,7 +58,7 @@ export default function HistoricoPage() {
 
   return (
     <main className="flex-1 pb-12 bg-gradient-to-br from-violet-50 to-purple-50 dark:from-gray-900 dark:to-gray-950 min-h-[60vh]">
-      <div className="bg-gradient-to-r from-violet-600 to-purple-700 text-white py-10 px-6 relative">
+      <div className="bg-gradient-to-r from-violet-600 to-purple-700 text-white pt-16 pb-10 sm:pt-10 px-6 relative">
         <div className="absolute top-4 left-4 z-20">
           <Link
             href="/"
@@ -134,11 +134,13 @@ export default function HistoricoPage() {
                   >
                     <div className="flex items-center justify-between gap-4">
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400 mb-2">
-                          <Calendar size={14} aria-hidden="true" />
-                          <span>{date}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{typeLabel}</span>
+                        <div className="flex items-start gap-2 text-xs text-gray-500 dark:text-gray-400 mb-2">
+                          <Calendar size={14} className="mt-px shrink-0" aria-hidden="true" />
+                          <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
+                            <span>{date}</span>
+                            <span className="hidden sm:inline" aria-hidden="true">·</span>
+                            <span>{typeLabel}</span>
+                          </div>
                         </div>
                         <div className="flex flex-wrap gap-2">
                           {topApproach && (
