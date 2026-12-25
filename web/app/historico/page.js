@@ -10,12 +10,18 @@ import Button from "@/components/Button";
 import ThemeToggle from "@/components/ThemeToggle";
 import { useAuth } from "@/components/AuthProvider";
 import { getUserHistory } from "@/lib/api";
+import { errorMessage } from "@/lib/error-message";
 import {
   APPROACH_LABELS,
   APPROACH_COLORS,
   FIELD_LABELS,
   FIELD_COLORS,
 } from "@/lib/constants";
+
+const HISTORY_ERRORS = {
+  401: "Seu acesso expirou. Entre novamente para ver seu histórico.",
+  other: "Não foi possível carregar seu histórico. Tente novamente em instantes.",
+};
 
 const DATE_FORMATTER = new Intl.DateTimeFormat("pt-BR", {
   day: "2-digit",
@@ -40,6 +46,7 @@ export default function HistoricoPage() {
   const { user, loading: authLoading } = useAuth();
   const [sessions, setSessions] = useState(null);
   const [error, setError] = useState(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (authLoading) return;
@@ -49,8 +56,13 @@ export default function HistoricoPage() {
     }
     getUserHistory()
       .then((data) => setSessions(data ?? []))
-      .catch((err) => setError(err.message));
-  }, [authLoading, user, router]);
+      .catch(setError);
+  }, [authLoading, user, router, attempt]);
+
+  function handleRetry() {
+    setError(null);
+    setAttempt((n) => n + 1);
+  }
 
   if (authLoading || (user && sessions === null && !error)) {
     return <LoadingSpinner message="Carregando seu histórico..." />;
@@ -92,8 +104,15 @@ export default function HistoricoPage() {
 
       <div className="max-w-3xl mx-auto px-6 mt-8">
         {error && (
-          <div className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 p-4 mb-6 text-sm">
-            Não foi possível carregar seu histórico: {error}
+          <div className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 p-4 mb-6 text-sm flex flex-col items-center gap-4 text-center">
+            <p>{errorMessage(error.status, HISTORY_ERRORS)}</p>
+            {error.status === 401 ? (
+              <Button onClick={() => router.push("/entrar?redirect=/historico")} variant="secondary">
+                Entrar
+              </Button>
+            ) : (
+              <Button onClick={handleRetry} variant="secondary">Tentar novamente</Button>
+            )}
           </div>
         )}
 
