@@ -22,7 +22,7 @@ export default function RadarChartResult({ title, scores, labels, color = "#7c3a
   }));
 
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 shadow-lg border border-violet-100 dark:border-gray-700">
+    <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 shadow-lg border border-violet-100 dark:border-gray-700 lg:[&_.recharts-surface]:overflow-visible">
       <h3 className="text-lg font-bold text-violet-900 dark:text-violet-200 mb-4 text-center">{title}</h3>
       <ResponsiveContainer width="100%" height={350}>
         <RadarChart data={data} cx="50%" cy="50%" outerRadius="62%">

@@ -58,7 +58,7 @@ export default function HistoricoPage() {
 
   return (
     <main className="flex-1 pb-12 bg-gradient-to-br from-violet-50 to-purple-50 dark:from-gray-900 dark:to-gray-950 min-h-[60vh]">
-      <div className="bg-gradient-to-r from-violet-600 to-purple-700 text-white py-10 px-6 relative">
+      <div className="bg-gradient-to-r from-violet-600 to-purple-700 text-white pt-16 pb-10 sm:pt-10 px-6 relative">
         <div className="absolute top-4 left-4 z-20">
           <Link
             href="/"
@@ -134,11 +134,13 @@ export default function HistoricoPage() {
                   >
                     <div className="flex items-center justify-between gap-4">
                       <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400 mb-2">
-                          <Calendar size={14} aria-hidden="true" />
-                          <span>{date}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{typeLabel}</span>
+                        <div className="flex items-start gap-2 text-xs text-gray-500 dark:text-gray-400 mb-2">
+                          <Calendar size={14} className="mt-px shrink-0" aria-hidden="true" />
+                          <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
+                            <span>{date}</span>
+                            <span className="hidden sm:inline" aria-hidden="true">·</span>
+                            <span>{typeLabel}</span>
+                          </div>
                         </div>
                         <div className="flex flex-wrap gap-2">
                           {topApproach && (
@@ -169,12 +171,15 @@ export default function HistoricoPage() {
 function Badge({ label, color, prefix }) {
   return (
     <span
-      className="inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium"
+      className="inline-flex items-start gap-2 rounded-2xl px-3 py-1 text-xs font-medium"
       style={{ backgroundColor: `${color}1a`, color }}
     >
-      <span className="w-2 h-2 rounded-full" style={{ backgroundColor: color }} />
-      <span className="text-gray-500 dark:text-gray-400">{prefix}:</span>
-      <span className="text-gray-800 dark:text-gray-100 truncate max-w-[200px]">{label}</span>
+      <span className="w-2 h-2 mt-1 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+      {/* Long names wrap on phones and truncate from sm up. */}
+      <span className="min-w-0 sm:contents">
+        <span className="mr-1 sm:mr-0 text-gray-500 dark:text-gray-400">{prefix}:</span>{" "}
+        <span className="text-gray-800 dark:text-gray-100 sm:truncate sm:max-w-[200px]">{label}</span>
+      </span>
     </span>
   );
 }

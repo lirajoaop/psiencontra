@@ -9,7 +9,7 @@ export default function ApproachCard({ name, score, description, color, rank }) 
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: rank * 0.1 }}
-      className="bg-white dark:bg-gray-800 rounded-xl p-5 shadow-md border border-violet-100 dark:border-gray-700 hover:shadow-lg transition-shadow"
+      className="bg-white dark:bg-gray-800 rounded-xl p-4 sm:p-5 shadow-md border border-violet-100 dark:border-gray-700 hover:shadow-lg transition-shadow"
     >
       <div className="flex items-center justify-between mb-2">
         <div className="flex items-center gap-3">
