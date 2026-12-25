@@ -34,6 +34,7 @@ const QUESTIONS = {
 const details = (scores) =>
   Object.fromEntries(Object.entries(scores).map(([k, score]) => [k, { score, description: `Descrição de ${k}.` }]));
 
+// id -> { type, state }, where state is undefined, "running" or "done".
 const sessions = new Map();
 
 function result(id) {
@@ -64,6 +65,17 @@ http
       });
       res.end(body === undefined ? "" : JSON.stringify(body));
     };
+    // Cuts the connection in the middle of the body. The headers go first because
+    // browsers silently resend a request that got no response at all.
+    const drop = () => {
+      res.writeHead(200, {
+        "content-type": "application/json",
+        "content-length": "100",
+        "access-control-allow-origin": WEB_ORIGIN,
+        "access-control-allow-credentials": "true",
+      });
+      res.write("{", () => res.destroy());
+    };
     if (req.method === "OPTIONS") return send(204);
 
     const url = new URL(req.url, "http://stub");
@@ -80,12 +92,32 @@ http
     }
     if (session?.[2] === "responses") {
       const { responses } = await readJson(req);
-      const expected = QUESTIONS[sessions.get(session[1])?.type]?.length;
-      if (responses.length !== expected) return send(400, { error: "invalid responses" });
-      if (responses.some((r) => r.answer_value === "falhar")) return send(502, { error: "analysis failed" });
+      const stored = sessions.get(session[1]);
+      if (!stored) return send(404, { error: "session not found" });
+      if (stored.state === "running") return send(409, { error: "submission already in progress" });
+      if (stored.state === "done") return send(409, { error: "session already has a result" });
+      if (responses.length !== QUESTIONS[stored.type]?.length) return send(400, { error: "invalid responses" });
+
+      // Some answers trigger a failure.
+      const has = (answer) => responses.some((r) => r.answer_value === answer);
+      if (has("falhar")) return send(502, { error: "analysis failed" });
+      if (has("sessao apagada")) {
+        sessions.delete(session[1]);
+        return send(404, { error: "session not found" });
+      }
+      stored.state = has("resposta perdida, em andamento") ? "running" : "done";
+      if (has("resposta perdida, em andamento") || has("resposta perdida, com resultado")) return drop();
       return send(200, { data: result(session[1]) });
     }
-    if (session?.[2] === "result") return send(200, { data: result(session[1]) });
+    if (session?.[2] === "result") {
+      const stored = sessions.get(session[1]);
+      if (stored && stored.state !== "done") {
+        // A running analysis finishes after the first lookup.
+        if (stored.state === "running") stored.state = "done";
+        return send(404, { error: "result not found" });
+      }
+      return send(200, { data: result(session[1]) });
+    }
     if (session?.[2] === "claim") return authed ? send(200, { data: { claimed: true } }) : send(401, { error: "unauthorized" });
     if (path === "/auth/login") {
       const { email, password } = await readJson(req);
