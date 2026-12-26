@@ -110,6 +110,9 @@ http
       return send(200, { data: result(session[1]) });
     }
     if (session?.[2] === "result") {
+      // The id "status-<code>" forces a failure, also for the server-side fetch.
+      const forced = session[1].match(/^status-(\d{3})$/);
+      if (forced) return send(Number(forced[1]), { error: "backend message" });
       const stored = sessions.get(session[1]);
       if (stored && stored.state !== "done") {
         // A running analysis finishes after the first lookup.

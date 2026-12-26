@@ -11,6 +11,7 @@ import LoadingSpinner from "@/components/LoadingSpinner";
 import Button from "@/components/Button";
 import ThemeToggle from "@/components/ThemeToggle";
 import { getQuestions, createSession, submitResponses, getResult } from "@/lib/api";
+import { errorMessage } from "@/lib/error-message";
 
 const BLOCK_LABELS = {
   approaches: "Abordagens",
@@ -19,13 +20,17 @@ const BLOCK_LABELS = {
   reflection: "Reflexão Pessoal",
 };
 
+const LOAD_ERRORS = {
+  other: "Não foi possível carregar as perguntas. Tente novamente em instantes.",
+};
+
 const SUBMIT_ERRORS = {
+  network: "Não foi possível conectar ao servidor. Suas respostas foram mantidas nesta página. Verifique sua conexão e tente novamente.",
   409: "Suas respostas já foram enviadas e a análise ainda está em andamento. Aguarde um instante e tente novamente.",
   429: "Muitos envios em sequência. Aguarde um minuto e tente novamente. Suas respostas foram mantidas nesta página.",
   502: "A análise por IA está indisponível no momento. Suas respostas foram mantidas nesta página. Tente novamente em instantes.",
+  other: "Não foi possível enviar suas respostas. Elas foram mantidas nesta página. Tente novamente em instantes.",
 };
-const SUBMIT_ERROR_DEFAULT =
-  "Não foi possível enviar suas respostas. Elas foram mantidas nesta página. Tente novamente em instantes.";
 
 export default function Questionario() {
   const router = useRouter();
@@ -35,6 +40,7 @@ export default function Questionario() {
   const [answers, setAnswers] = useState({});
   const [direction, setDirection] = useState(1);
   const [loading, setLoading] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   function selectType(type) {
     setQuestionnaireType(type);
@@ -56,11 +62,21 @@ export default function Questionario() {
       })
       .catch((err) => {
         if (cancelled) return;
-        setError(err.message);
+        setError(errorMessage(err.status, LOAD_ERRORS));
         setLoading(false);
       });
     return () => { cancelled = true; };
-  }, [questionnaireType]);
+  }, [questionnaireType, loadAttempt]);
+
+  // Closes the error screen. Without questions, the failure was in loading
+  // them, so they are requested again.
+  function handleRetry() {
+    setError(null);
+    if (questions.length === 0) {
+      setLoading(true);
+      setLoadAttempt((n) => n + 1);
+    }
+  }
 
   const question = questions[current];
   const isFirst = current === 0;
@@ -143,7 +159,7 @@ export default function Questionario() {
       }
       // The stored session no longer exists: the next attempt creates another.
       if (status === 404) sessionIdRef.current = null;
-      setError(SUBMIT_ERRORS[status] || SUBMIT_ERROR_DEFAULT);
+      setError(errorMessage(status, SUBMIT_ERRORS));
       setSubmitting(false);
     }
   }
@@ -264,7 +280,7 @@ export default function Questionario() {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4 px-6">
         <p className="text-red-600 dark:text-red-400 text-center">{error}</p>
-        <Button onClick={() => setError(null)} variant="secondary">Tentar novamente</Button>
+        <Button onClick={handleRetry} variant="secondary">Tentar novamente</Button>
       </div>
     );
   }

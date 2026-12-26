@@ -10,6 +10,13 @@ import ThemeToggle from "@/components/ThemeToggle";
 import { useAuth } from "@/components/AuthProvider";
 import { safeRedirect } from "@/lib/safe-redirect";
 import { getGoogleLoginURL } from "@/lib/api";
+import { errorMessage } from "@/lib/error-message";
+
+const REGISTER_ERRORS = {
+  400: "Confira os dados: o e-mail precisa ser válido e a senha deve ter no mínimo 8 caracteres.",
+  409: "Este e-mail já está em uso. Entre na sua conta ou cadastre outro e-mail.",
+  other: "Não foi possível criar sua conta. Tente novamente em instantes.",
+};
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -34,7 +41,7 @@ export default function RegisterPage() {
       await register({ email, password, name });
       router.push(redirectTo);
     } catch (err) {
-      setError(err.message || "Falha ao criar conta");
+      setError(errorMessage(err.status, REGISTER_ERRORS));
     } finally {
       setSubmitting(false);
     }
